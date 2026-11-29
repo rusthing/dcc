@@ -1,0 +1,17 @@
+# Rust
+/target/
+**/target/
+*.rs.bk
+
+# 前端
+node_modules/
+dist/
+.env.local
+
+# 运行时产物
+*.log
+*.pid
+.DS_Store
+
+# 本地临时目录
+/tmp/

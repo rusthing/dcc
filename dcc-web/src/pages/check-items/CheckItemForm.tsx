@@ -1,0 +1,363 @@
+/**
+ * # 检查项表单
+ *
+ * 两种配置方式，保存的都是同一条 `checkSql` + 一条 `expectJson`：
+ *
+ * - 图形配置：选数据源 / 表 / 字段 / 条件 / 判据，由 {@link SqlCheckBuilder}
+ *   自动生成 SQL；适合日常单表查询。
+ * - 手写 SQL：原样保留任意只读 SQL，适合子查询、多表 join、窗口函数。
+ *
+ * 编辑已有项默认手写模式，避免把运营写好的复杂 SQL 覆盖成图形模板。
+ *
+ * 表单分四个 tab：基本信息 / 检查规则 / 执行调度 / 报警通知。tab 只负责导航，
+ * 所有字段始终挂载，避免未访问过的 tab 不参与校验。
+ */
+
+import { Alert, Col, Form, Input, InputNumber, Modal, Row, Segmented, Select, Tabs } from 'antd';
+import { useEffect, useState } from 'react';
+import type {
+  DccCheckItemInput,
+  DccCheckItemModifyInput,
+  DccCheckItemVo,
+  DccDatasourceVo,
+  ExpectKind,
+} from '../../api/types';
+import {
+  EXPECT_JSON_SAMPLE,
+  EXPECT_KIND_OPTIONS,
+  SEVERITY_OPTIONS,
+} from '../../dic';
+import { SqlCheckBuilder } from './SqlCheckBuilder';
+import { NotifyTargets } from './NotifyTargets';
+
+export interface CheckItemFormValues {
+  code: string;
+  name: string;
+  datasourceCode: string;
+  checkSql: string;
+  expectKind: number;
+  expectJson?: string;
+  sampleLimit: number;
+  severity: number;
+  intervalMs: number;
+  timeoutMs: number;
+  remark?: string;
+}
+
+type ConfigMode = 'builder' | 'manual';
+type TabKey = 'basic' | 'rule' | 'schedule' | 'notify';
+
+/** 校验失败时把用户带回出错字段所在的 tab */
+const TAB_OF_FIELD: Record<string, TabKey> = {
+  code: 'basic',
+  name: 'basic',
+  datasourceCode: 'basic',
+  remark: 'basic',
+  expectKind: 'rule',
+  checkSql: 'rule',
+  expectJson: 'rule',
+  sampleLimit: 'rule',
+  severity: 'notify',
+  intervalMs: 'schedule',
+  timeoutMs: 'schedule',
+};
+
+export function toCheckItemInput(
+  values: CheckItemFormValues,
+  editing: DccCheckItemVo | null,
+): { add?: DccCheckItemInput; modify?: DccCheckItemModifyInput } {
+  const base = {
+    code: values.code.trim(),
+    name: values.name.trim(),
+    datasourceCode: values.datasourceCode.trim(),
+    checkSql: values.checkSql.trim(),
+    expectKind: values.expectKind as DccCheckItemInput['expectKind'],
+    expectJson: values.expectJson?.trim() || null,
+    sampleLimit: values.sampleLimit,
+    severity: values.severity as DccCheckItemInput['severity'],
+    intervalMs: String(values.intervalMs),
+    timeoutMs: String(values.timeoutMs),
+    enabled: editing?.enabled ?? true,
+    remark: values.remark?.trim() || null,
+  };
+  if (!editing) return { add: base };
+  return { modify: { ...base, id: editing.id } };
+}
+
+export function CheckItemFormModal({
+  open,
+  editing,
+  datasources,
+  tickMs,
+  submitting,
+  onCancel,
+  onSubmit,
+}: {
+  open: boolean;
+  editing: DccCheckItemVo | null;
+  datasources: DccDatasourceVo[];
+  /** jobx 全局扫描 tick（毫秒），检查周期必须是它的整数倍 */
+  tickMs: number;
+  submitting: boolean;
+  onCancel: () => void;
+  onSubmit: (values: CheckItemFormValues) => void;
+}) {
+  const [form] = Form.useForm<CheckItemFormValues>();
+  const [mode, setMode] = useState<ConfigMode>('builder');
+  const [activeTab, setActiveTab] = useState<TabKey>('basic');
+  const tickSec = Math.max(1, Math.round(tickMs / 1000));
+
+  const datasourceCode = Form.useWatch('datasourceCode', form);
+  const expectKind = Form.useWatch('expectKind', form) as ExpectKind | undefined;
+  const severity = Form.useWatch('severity', form) as number | undefined;
+
+  const datasourceOptions = datasources.map((datasource) => ({
+    value: datasource.code,
+    label: `${datasource.name}（${datasource.code}）`,
+  }));
+
+  // 不用 afterOpenChange：弹窗动画被节流时它会迟迟不触发，表单就带着空值显示。
+  useEffect(() => {
+    if (!open) return;
+    setMode(editing ? 'manual' : 'builder');
+    setActiveTab('basic');
+    form.setFieldsValue(
+      editing
+        ? {
+            code: editing.code,
+            name: editing.name,
+            datasourceCode: editing.datasourceCode,
+            checkSql: editing.checkSql,
+            expectKind: editing.expectKind,
+            expectJson: editing.expectJson ?? '',
+            sampleLimit: editing.sampleLimit,
+            severity: editing.severity,
+            intervalMs: Number(editing.intervalMs),
+            timeoutMs: Number(editing.timeoutMs),
+            remark: editing.remark ?? '',
+          }
+        : {
+            code: '',
+            name: '',
+            datasourceCode: datasources[0]?.code ?? '',
+            checkSql: '',
+            expectKind: 0,
+            expectJson: '',
+            sampleLimit: 20,
+            severity: 2,
+            intervalMs: tickMs * 10,
+            timeoutMs: 10000,
+            remark: '',
+          },
+    );
+    // 只在打开/切换编辑对象时初始化，数据源异步加载不应该覆盖用户正在填的内容
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editing, tickMs, form]);
+
+  return (
+    <Modal
+      open={open}
+      width={880}
+      title={editing ? `编辑检查项 · ${editing.name}` : '新增检查项'}
+      okText="保存"
+      confirmLoading={submitting}
+      destroyOnHidden
+      onCancel={onCancel}
+      onOk={() => form.submit()}
+    >
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={onSubmit}
+        onFinishFailed={({ errorFields }) => {
+          const first = errorFields[0]?.name;
+          const tab = TAB_OF_FIELD[String(first?.[0] ?? '')];
+          if (!tab) return;
+          setActiveTab(tab);
+          // 等 tab 切过去再滚动，否则隐藏字段滚不动
+          window.setTimeout(() => {
+            if (first) form.scrollToField(first, { behavior: 'smooth', block: 'center' });
+          }, 80);
+        }}
+        requiredMark="optional"
+      >
+        <Form.Item name="checkSql" hidden rules={[{ required: true, message: '必须是单条 SELECT / WITH' }]}>
+          <Input />
+        </Form.Item>
+        <Form.Item
+          name="expectJson"
+          hidden
+          rules={[
+            {
+              validator: () =>
+                expectKind === 4 && !String(form.getFieldValue('expectJson') ?? '').trim()
+                  ? Promise.reject(new Error('结果集一致需要填写对比 SQL'))
+                  : Promise.resolve(),
+            },
+          ]}
+        >
+          <Input />
+        </Form.Item>
+
+        <Tabs
+          activeKey={activeTab}
+          onChange={(key) => setActiveTab(key as TabKey)}
+          items={[
+            { key: 'basic', label: '基本信息' },
+            { key: 'rule', label: '检查规则' },
+            { key: 'schedule', label: '执行调度' },
+            { key: 'notify', label: '报警通知' },
+          ]}
+          // 只为 tab 导航；字段全部常驻挂载，否则未访问过的 tab 不会注册校验
+          styles={{ body: { display: 'none' } }}
+        />
+
+        <div hidden={activeTab !== 'basic'}>
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item
+                name="code"
+                label="编码（报警指纹）"
+                rules={[{ required: true, message: '报警指纹用它，必须全局唯一' }]}
+                extra="同一个编码在报警中心只保留一条进行中的报警；改动它等于换一条报警，所以编辑时锁定。"
+              >
+                <Input maxLength={50} disabled={!!editing} placeholder="如 order-no-status" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="name" label="名称" rules={[{ required: true }]}>
+                <Input maxLength={100} placeholder="如 订单状态为空" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Form.Item name="datasourceCode" label="数据源" rules={[{ required: true, message: '先建数据源' }]}>
+            <Select showSearch options={datasourceOptions} placeholder="选择只读数据源" />
+          </Form.Item>
+
+          <Form.Item name="remark" label="备注">
+            <Input.TextArea rows={3} maxLength={200} showCount />
+          </Form.Item>
+        </div>
+
+        <div hidden={activeTab !== 'rule'}>
+          <Form.Item label="配置方式">
+            <Segmented<ConfigMode>
+              value={mode}
+              onChange={(value) => setMode(value)}
+              options={[
+                { value: 'builder', label: '图形配置' },
+                { value: 'manual', label: '手写 SQL' },
+              ]}
+            />
+          </Form.Item>
+
+          <Form.Item name="expectKind" label="判据" rules={[{ required: true }]}>
+            <Select
+              options={EXPECT_KIND_OPTIONS}
+              onChange={(value: number) => {
+                // 手写模式才补 JSON 示例；图形模式由 builder 生成，不覆盖
+                if (mode === 'manual' && !form.getFieldValue('expectJson')) {
+                  form.setFieldValue('expectJson', EXPECT_JSON_SAMPLE[value as 0 | 1 | 2 | 3 | 4]);
+                }
+              }}
+            />
+          </Form.Item>
+
+          {mode === 'builder' ? (
+            <SqlCheckBuilder
+              datasources={datasources}
+              datasourceCode={datasourceCode ?? ''}
+              expectKind={expectKind ?? 0}
+              onChange={({ checkSql, expectJson }) => {
+                form.setFieldsValue({ checkSql, expectJson });
+              }}
+            />
+          ) : (
+            <>
+              <Form.Item
+                name="checkSql"
+                label="检查 SQL"
+                rules={[{ required: true, message: '必须是单条 SELECT / WITH' }]}
+                extra="第一列要能按文本读取：PG 用 ::text，MySQL 用 CAST(x AS CHAR)"
+              >
+                <Input.TextArea
+                  rows={10}
+                  className="dcc-sql"
+                  placeholder="select id, code from orders where status is null"
+                />
+              </Form.Item>
+              <Form.Item
+                name="expectJson"
+                label="判据参数（JSON）"
+                extra='如 {"min":0,"max":5} / {"maxAgeMs":300000} / {"expectSql":"select ..."}'
+              >
+                <Input.TextArea rows={3} className="dcc-mono" />
+              </Form.Item>
+            </>
+          )}
+
+          <Form.Item
+            name="sampleLimit"
+            label="样本行数上限"
+            rules={[{ required: true }]}
+            extra="命中后最多保留多少行写进报警的 sample 字段，只影响报警可读性，不参与判据判断；默认 20，最大 200。"
+          >
+            <InputNumber min={1} max={200} style={{ width: '100%' }} />
+          </Form.Item>
+        </div>
+
+        <div hidden={activeTab !== 'schedule'}>
+          <Alert
+            type="info"
+            showIcon
+            className="dcc-form-note"
+            message={`jobx 全局计划每 ${tickSec} 秒扫一次「到点」的检查项，检查周期只能是 ${tickSec} 秒的整数倍。`}
+            description={`按 ${tickSec} 秒、${tickSec * 2} 秒、${tickSec * 3} 秒这样填；填其他值实际会被推到下一个 tick，所以在界面上直接拦掉。`}
+          />
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item
+                name="intervalMs"
+                label={`检查周期（毫秒，${tickSec} 秒的倍数）`}
+                rules={[
+                  { required: true },
+                  {
+                    validator: (_, value) =>
+                      typeof value === 'number' && value > 0 && value % tickMs === 0
+                        ? Promise.resolve()
+                        : Promise.reject(new Error(`必须是 ${tickSec} 秒的整数倍`)),
+                  },
+                ]}
+              >
+                <InputNumber
+                  min={tickMs}
+                  max={86400000}
+                  step={tickMs}
+                  style={{ width: '100%' }}
+                  addonAfter="毫秒"
+                />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="timeoutMs" label="单次超时（毫秒）" rules={[{ required: true }]}>
+                <InputNumber min={100} max={60000} step={100} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+          </Row>
+        </div>
+
+        <div hidden={activeTab !== 'notify'}>
+          <Form.Item
+            name="severity"
+            label="严重程度"
+            rules={[{ required: true }]}
+            extra="决定报警级别：一般/较重/严重/紧急"
+          >
+            <Select options={SEVERITY_OPTIONS} />
+          </Form.Item>
+          <NotifyTargets severity={severity} />
+        </div>
+      </Form>
+    </Modal>
+  );
+}

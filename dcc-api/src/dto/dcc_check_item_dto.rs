@@ -1,0 +1,48 @@
+use crate::dic::{CheckSeverity, ExpectKind};
+use robotech::macros::crud_dto;
+
+/// # 检查项
+///
+/// 一条检查项 = 一条只读 SQL + 一种判据 + 一个周期。SQL 允许运营在线编辑，
+/// 保存前由服务端做只读语句校验，并用目标库 `EXPLAIN` 做语法预检；执行时始终用数据源的只读账号。
+#[crud_dto]
+pub struct DccCheckItemDto {
+    /// 编码（唯一，报警指纹用它）
+    /// @len 1..=50
+    pub code: String,
+    /// 名称
+    /// @len 1..=100
+    pub name: String,
+    /// 数据源编码（引用 `dcc_datasource.code`）
+    /// @len 1..=50
+    pub datasource_code: String,
+    /// 检查 SQL（只允许单条 SELECT / WITH）
+    /// @len 1..=20000
+    pub check_sql: String,
+    /// 判据类型
+    pub expect_kind: ExpectKind,
+    /// 判据参数（JSON，按 `expect_kind` 解释）
+    /// @len 0..=4000
+    pub expect_json: Option<String>,
+    /// 样本行数上限
+    /// @range 1..=200
+    pub sample_limit: i32,
+    /// 严重程度（决定报警级别与队列）
+    pub severity: CheckSeverity,
+    /// 检查周期（毫秒）
+    /// @unit ms
+    /// @range 1000..=86400000
+    pub interval_ms: u64,
+    /// 单次执行超时（毫秒）
+    /// @unit ms
+    /// @range 100..=60000
+    pub timeout_ms: u64,
+    /// 静默截止时间（毫秒；到点前报警只落库不通知）
+    /// @unit ms
+    pub silence_until_ms: Option<u64>,
+    /// 是否启用
+    pub enabled: bool,
+    /// 备注
+    /// @len 0..=200
+    pub remark: Option<String>,
+}

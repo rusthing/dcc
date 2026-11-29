@@ -1,0 +1,66 @@
+# dcc-svr 配置文件
+profile = "dev"
+
+[db]
+url = "postgresql://dcc:dcc@localhost:5432/dcc"
+
+[redis]
+url = "redis://:xxxxxxxx@redis:6379"
+
+# API 客户端配置（对应 AppConfig::api），键名即客户端编码
+[api.jobx]
+type = "MicroSvc"
+svc-name = "jobx-svr"
+
+# 报警中心：检查结果异常/执行失败的接收方
+#
+# `timeout` 必须配：不配就是「永不超时」。报警中心卡住会让本轮续命一直等下去，
+# 后面的检查项跟着停摆。800ms 对一次 trigger 足够宽裕。
+[api.alarm]
+type = "MicroSvc"
+svc-name = "alarm-svr"
+timeout = "800ms"
+
+[micro-svc.consul]
+base-url = "http://consul:8500"
+
+[micro-svc.consul.registry]
+
+[web]
+port = 9013
+
+# 检查中心自身配置（对应 AppConfig::dcc）
+[dcc]
+# jobx 计划分组名称；不写或留空时使用「数据检查中心」
+#group-name = "数据检查中心"
+
+# 扫描任务：tick 只决定「多久复盘一次到点检查项」，不是检查项自身的周期
+[dcc.scan]
+#executor-code = "dcc.scan"
+#concurrency = 4                  # 单轮并发执行的检查项数
+#history-retention-days = 7       # 运行记录保留天数
+
+# 计划级配置；整段不写就用默认（表头留空会触发必填字段校验，所以连表头一起注释）
+#[dcc.scan.job]
+#name = "数据检查扫描"
+#interval = "30s"
+#stream-max-len = 100
+
+# 执行器级配置；同上，整段不写就用默认
+#[dcc.scan.executor]
+#max-messages = 100000
+#last-only = true
+
+# 报警默认参数：每档严重程度对应一条事件策略，首次启动自动登记（只补不改）
+[dcc.alarm]
+#event-source-code = "dcc"
+#event-source-name = "数据检查"
+#merge-window-ms = 90000          # 必须大于扫描 tick，恢复时延上限 ≈ 窗口 + 60s
+#repeat-interval-ms = 600000
+
+# 数据源连接串加密（AES-256-GCM）：32 字节的 base64
+#
+# 这个值必须换成你自己的，且**不要进 git**（生产以配置中心为准）。换过密钥后
+# 旧密文解不开，需要在数据源页面把连接串重新保存一遍。
+[dcc.security]
+datasource-key = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="

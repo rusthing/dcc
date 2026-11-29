@@ -1,0 +1,169 @@
+/**
+ * # 数据源
+ *
+ * 连接串加密落库、接口不回显；所以列表只有编码/名称/类型，试连是唯一能验证
+ * 「改完还能不能连上」的入口。
+ */
+
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Card, Input, Popconfirm, Space, Switch, Table, Tag, Typography } from 'antd';
+import { useState } from 'react';
+import { datasourceApi } from '../../api/datasource';
+import type { DatasourceKind, DccDatasourceVo } from '../../api/types';
+import { DATASOURCE_KIND_LABEL } from '../../dic';
+import { usePaged } from '../../hooks/usePaged';
+import { DatasourceFormModal, toDatasourceInput, type DatasourceFormValues } from './DatasourceForm';
+
+export default function DatasourcePage() {
+  const { message } = App.useApp();
+  const [keyword, setKeyword] = useState('');
+  const page = usePaged<DccDatasourceVo>(datasourceApi.page, {}, 10);
+  const [editing, setEditing] = useState<DccDatasourceVo | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [toggleId, setToggleId] = useState<string | null>(null);
+
+  const openCreate = () => {
+    setEditing(null);
+    setFormOpen(true);
+  };
+
+  const openEdit = (record: DccDatasourceVo) => {
+    setEditing(record);
+    setFormOpen(true);
+  };
+
+  const submit = async (values: DatasourceFormValues) => {
+    const payload = toDatasourceInput(values, editing);
+    setSubmitting(true);
+    try {
+      if (payload.add) {
+        await datasourceApi.add(payload.add);
+        message.success('数据源已新增');
+      } else if (payload.modify) {
+        await datasourceApi.modify(payload.modify);
+        message.success('数据源已更新');
+      }
+      setFormOpen(false);
+      page.reload();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const testConnection = async (record: DccDatasourceVo) => {
+    setTestingId(record.id);
+    try {
+      const result = await datasourceApi.testConnection(record.id);
+      message.success(result || `${record.name} 连接正常`);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const toggleEnabled = async (record: DccDatasourceVo, enabled: boolean) => {
+    setToggleId(record.id);
+    try {
+      await datasourceApi.modify({ id: record.id, enabled });
+      message.success(enabled ? '已启用' : '已停用');
+      page.reload();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setToggleId(null);
+    }
+  };
+
+  const remove = async (record: DccDatasourceVo) => {
+    try {
+      await datasourceApi.remove(record.id);
+      message.success('已删除');
+      page.reload();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  return (
+    <Card className="dcc-card">
+      {page.error && <Alert type="error" showIcon message={page.error.message} style={{ marginBottom: 12 }} />}
+      <div className="dcc-toolbar" style={{ marginBottom: 12 }}>
+        <Space>
+          <Input.Search
+            allowClear
+            placeholder="按编码 / 名称搜索"
+            style={{ width: 240 }}
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+            onSearch={(value) => page.search({ _keyword: value.trim() || undefined })}
+          />
+          <Button icon={<ReloadOutlined />} onClick={page.reload}>刷新</Button>
+        </Space>
+        <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增数据源</Button>
+      </div>
+
+      <Table<DccDatasourceVo>
+        rowKey="id"
+        loading={page.loading}
+        dataSource={page.data.list}
+        pagination={{
+          current: page.pageNum,
+          pageSize: page.pageSize,
+          total: page.data.total,
+          showSizeChanger: true,
+          showTotal: (total) => `共 ${total} 条`,
+          onChange: (pageNum, pageSize) => {
+            page.setPageNum(pageNum);
+            page.setPageSize(pageSize);
+          },
+        }}
+        columns={[
+          { title: '编码', dataIndex: 'code', width: 160, render: (value: string) => <Typography.Text className="dcc-mono" copyable>{value}</Typography.Text> },
+          { title: '名称', dataIndex: 'name' },
+          { title: '类型', dataIndex: 'kind', width: 120, render: (kind: DatasourceKind) => <Tag>{DATASOURCE_KIND_LABEL[kind]}</Tag> },
+          { title: '连接池', dataIndex: 'maxConns', width: 90 },
+          {
+            title: '状态',
+            dataIndex: 'enabled',
+            width: 100,
+            render: (enabled: boolean, record) => (
+              <Switch
+                checked={enabled}
+                loading={toggleId === record.id}
+                onChange={(next) => void toggleEnabled(record, next)}
+              />
+            ),
+          },
+          { title: '备注', dataIndex: 'remark', render: (value?: string | null) => value || '—' },
+          {
+            title: '操作',
+            width: 220,
+            render: (_, record) => (
+              <Space size={4}>
+                <Button size="small" loading={testingId === record.id} onClick={() => void testConnection(record)}>试连</Button>
+                <Button size="small" onClick={() => openEdit(record)}>编辑</Button>
+                <Popconfirm title={`删除数据源 ${record.name}？`} description="引用它的检查项会执行失败" onConfirm={() => void remove(record)}>
+                  <Button size="small" danger>删除</Button>
+                </Popconfirm>
+              </Space>
+            ),
+          },
+        ]}
+        locale={{ emptyText: '还没有数据源；先加一个只读账号的连接串' }}
+      />
+
+      <DatasourceFormModal
+        open={formOpen}
+        editing={editing}
+        submitting={submitting}
+        onCancel={() => setFormOpen(false)}
+        onSubmit={(values) => void submit(values)}
+      />
+    </Card>
+  );
+}

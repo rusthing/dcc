@@ -1,0 +1,208 @@
+/**
+ * # 接口数据类型
+ *
+ * 与 `dcc-api` 的 VO 对齐。两条硬约定：
+ *
+ * 1. 所有 `u64`（ID、毫秒时间戳）线上是**字符串**，避免 19 位雪花 ID 被
+ *    `JSON.parse` 截断；只有 `pageNum` / `total` 这种小计数会被 client 转成数字。
+ * 2. `#[vo]` 的可空字段为 `None` 时字段直接不出现，因此一律声明成可选。
+ */
+
+/** 雪花 ID / 毫秒时间戳的线上形态 */
+export type Id = string;
+
+/** 框架统一响应包装 */
+export interface Ro<T> {
+  result: number;
+  msg: string;
+  timestamp: Id;
+  extra?: T;
+  detail?: string;
+  code?: string;
+}
+
+/** 分页响应（已归一化，计数是数字） */
+export interface PageRx<T> {
+  pageNum: number;
+  total: number;
+  list: T[];
+}
+
+/** 分页响应线上形态 */
+export interface PageRxWire<T> {
+  pageNum?: string | number;
+  total?: string | number;
+  list?: T[];
+}
+
+/** 审计字段 */
+export interface AuditFields {
+  createrId: Id;
+  createMs: Id;
+  updaterId: Id;
+  updateMs: Id;
+}
+
+/** 数据源类型：0=PG，1=MySQL，2=MariaDB，3=SQLite */
+export type DatasourceKind = 0 | 1 | 2 | 3;
+
+/** 判据类型 */
+export type ExpectKind = 0 | 1 | 2 | 3 | 4;
+
+/** 严重程度：0=一般，1=较重，2=严重，3=紧急 */
+export type CheckSeverity = 0 | 1 | 2 | 3;
+
+/** 检查状态：0=正常，1=不符合预期，2=执行失败 */
+export type CheckStatus = 0 | 1 | 2;
+
+/** 数据源（连接串不回显） */
+export interface DccDatasourceVo extends AuditFields {
+  id: Id;
+  code: string;
+  name: string;
+  kind: DatasourceKind;
+  maxConns: number;
+  acquireTimeoutMs: Id;
+  enabled: boolean;
+  remark?: string | null;
+}
+
+/** 数据源字段结构：只给界面选表 / 选字段 */
+export interface DccColumnSchemaVo {
+  name: string;
+  dataType: string;
+}
+
+/** 数据源表结构 */
+export interface DccTableSchemaVo {
+  schema: string;
+  name: string;
+  columns: DccColumnSchemaVo[];
+}
+
+/** 数据源结构响应 */
+export interface DccDatasourceSchemaVo {
+  tables: DccTableSchemaVo[];
+}
+
+/** 检查项 */
+export interface DccCheckItemVo extends AuditFields {
+  id: Id;
+  code: string;
+  name: string;
+  datasourceCode: string;
+  checkSql: string;
+  expectKind: ExpectKind;
+  expectJson?: string | null;
+  sampleLimit: number;
+  severity: CheckSeverity;
+  intervalMs: Id;
+  timeoutMs: Id;
+  silenceUntilMs?: Id | null;
+  enabled: boolean;
+  remark?: string | null;
+}
+
+/** 扫描计划配置（只读） */
+export interface DccScanConfigVo {
+  jobName: string;
+  executorCode: string;
+  /** jobx 全局 tick（毫秒，线上是字符串） */
+  tickMs: Id;
+  concurrency: number;
+}
+
+/** 检查项当前状态 */
+export interface DccCheckStateVo extends AuditFields {
+  id: Id;
+  itemId: Id;
+  status: CheckStatus;
+  breachSinceMs?: Id | null;
+  lastOkMs?: Id | null;
+  lastRunMs?: Id | null;
+  nextCheckMs: Id;
+  breachCount: number;
+  lastAlertMs?: Id | null;
+  recoveredMs?: Id | null;
+  actualJson?: string | null;
+  sampleJson?: string | null;
+  errorMsg?: string | null;
+}
+
+/** 运行记录 */
+export interface DccCheckRunVo extends AuditFields {
+  id: Id;
+  itemId: Id;
+  checkMs: Id;
+  status: CheckStatus;
+  actualJson?: string | null;
+  sampleJson?: string | null;
+  rowCount: number;
+  durationMs: number;
+  errorMsg?: string | null;
+}
+
+/** 试跑结果 */
+export interface DccCheckTestVo {
+  status: CheckStatus;
+  actualJson: string;
+  sampleJson?: string | null;
+  rowCount: number;
+  durationMs: number;
+  errorMsg?: string | null;
+  testMs: Id;
+}
+
+/** 总览计数 */
+export interface DccOverviewVo {
+  itemTotal: Id;
+  itemEnabled: Id;
+  datasourceTotal: Id;
+  normalCount: Id;
+  breachedCount: Id;
+  errorCount: Id;
+  silencedCount: Id;
+}
+
+// ============================================================================
+// 写接口请求体
+//
+// `#[crud_dto]` 的 ModifyDto：字段不出现 = 不改；字符串字段显式 `null` = 清空。
+// ============================================================================
+
+/** 数据源新增 / 修改 */
+export interface DccDatasourceInput {
+  code: string;
+  name: string;
+  kind: DatasourceKind;
+  /** 新增必填；修改时留空表示保持原连接串 */
+  url?: string;
+  maxConns: number;
+  acquireTimeoutMs: Id;
+  enabled: boolean;
+  remark?: string | null;
+}
+
+export type DccDatasourceModifyInput = Partial<Omit<DccDatasourceInput, 'url'>> & {
+  id: Id;
+  url?: string;
+};
+
+/** 检查项新增 / 修改 */
+export interface DccCheckItemInput {
+  code: string;
+  name: string;
+  datasourceCode: string;
+  checkSql: string;
+  expectKind: ExpectKind;
+  expectJson?: string | null;
+  sampleLimit: number;
+  severity: CheckSeverity;
+  intervalMs: Id;
+  timeoutMs: Id;
+  silenceUntilMs?: Id | null;
+  enabled: boolean;
+  remark?: string | null;
+}
+
+export type DccCheckItemModifyInput = Partial<DccCheckItemInput> & { id: Id };

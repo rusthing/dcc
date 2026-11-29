@@ -1,0 +1,26 @@
+[package]
+name = "dcc-api-client"
+version = "1.0.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+keywords = ["data-check", "api-client", "client"]
+description = "API client for the Data Check Center"
+categories = ["web-programming::http-server"]
+homepage = "https://github.com/rusthing/dcc-rs"
+repository = "https://github.com/rusthing/dcc-rs"
+
+[dependencies]
+anyhow = { workspace = true }
+tracing = { workspace = true }
+arc-swap = { workspace = true }
+config = { workspace = true }
+reqwest = { workspace = true, features = ["multipart", "json", "stream"] }
+serde = { workspace = true, features = ["derive"] }
+serde_with = { workspace = true }
+serde_json = { workspace = true }
+utoipa = { workspace = true, features = ["axum_extras"] }
+
+wheel-rs = { workspace = true }
+robotech = { workspace = true, features = ["feign", "macros", "registry-center"] }
+dcc-api = { workspace = true }

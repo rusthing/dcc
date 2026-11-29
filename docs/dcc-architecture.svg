@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1300" viewBox="0 0 1600 1300">
+<defs><marker id="arrow" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M2 1 L10 6 L2 11 z" fill="#7c8aa0"/></marker></defs>
+<rect x="0" y="0" width="1600" height="1300" rx="0" fill="#f6f8fb" stroke="none" stroke-width="0"/>
+<text x="60" y="72" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="20" font-weight="500" fill="#5b6b82" text-anchor="start" opacity="1">rusthing  ·  数据检查中心</text>
+<text x="58" y="130" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="46" font-weight="700" fill="#12203a" text-anchor="start" opacity="1">dcc 架构与检查链路</text>
+<text x="60" y="172" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="23" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">只读 SQL 巡检 → 异常上报报警中心 → 恢复后停止续命 → 合并窗口到期自动销警</text>
+<text x="1540" y="95" font-family="Menlo, PingFang SC" font-size="20" font-weight="500" fill="#5b6b82" text-anchor="end" opacity="1">dcc-svr :9013   ·   dcc-web :5177</text>
+<text x="1540" y="128" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="19" font-weight="400" fill="#5b6b82" text-anchor="end" opacity="1">PostgreSQL · Redis · Consul · jobx · alarm · msg</text>
+<text x="60" y="226" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="26" font-weight="700" fill="#12203a" text-anchor="start" opacity="1">①  组件与依赖</text>
+<line x1="60" y1="242" x2="1540" y2="242" stroke="#c9d5e5" stroke-width="1.2"/>
+<rect x="60" y="270" width="280" height="360" rx="18" fill="#ffffff" stroke="#1f4fd8" stroke-width="1.4"/>
+<rect x="60" y="270" width="280" height="6" rx="0" fill="#1f4fd8" stroke="none" stroke-width="0"/>
+<text x="84" y="316" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="30" font-weight="700" fill="#1f4fd8" text-anchor="start" opacity="1">dcc-web</text>
+<text x="84" y="344" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="18" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">React 19 + AntD 6 + Vite</text>
+<text x="84" y="392" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="16" font-weight="700" fill="#1f4fd8" text-anchor="start" opacity="1">•</text>
+<text x="102" y="392" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="20" font-weight="400" fill="#12203a" text-anchor="start" opacity="1">概览 / 数据源</text>
+<text x="84" y="428" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="16" font-weight="700" fill="#1f4fd8" text-anchor="start" opacity="1">•</text>
+<text x="102" y="428" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="20" font-weight="400" fill="#12203a" text-anchor="start" opacity="1">检查项 / 运行记录</text>
+<text x="84" y="464" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="16" font-weight="700" fill="#1f4fd8" text-anchor="start" opacity="1">•</text>
+<text x="102" y="464" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="20" font-weight="400" fill="#12203a" text-anchor="start" opacity="1">试连 · 试跑 · 静默 · 启停</text>
+<text x="84" y="500" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="16" font-weight="700" fill="#1f4fd8" text-anchor="start" opacity="1">•</text>
+<text x="102" y="500" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="20" font-weight="400" fill="#12203a" text-anchor="start" opacity="1">写接口携带 X-User-Id</text>
+<text x="84" y="566" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="13" font-weight="500" fill="#1f4fd8" text-anchor="start" opacity="0.9">dev :5177  →  /dcc/** 代理 :9013</text>
+<text x="84" y="598" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="15" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">无登录页；统一登录接入后补 auth/</text>
+<rect x="380" y="250" width="530" height="560" rx="20" fill="#ffffff" stroke="#1f4fd8" stroke-width="1.4"/>
+<rect x="380" y="250" width="530" height="6" rx="0" fill="#1f4fd8" stroke="none" stroke-width="0"/>
+<text x="406" y="298" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="32" font-weight="700" fill="#1f4fd8" text-anchor="start" opacity="1">dcc-svr</text>
+<text x="406" y="326" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="18" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">Axum + SeaORM + sqlx Any · 单体服务</text>
+<rect x="405" y="340" width="480" height="100" rx="12" fill="#eef3ff" stroke="#eef3ff" stroke-width="1.0"/>
+<text x="424" y="373" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="20" font-weight="600" fill="#12203a" text-anchor="start" opacity="1">Web API  /dcc/**</text>
+<text x="424" y="402" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="15" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">数据源 / 检查项 / 状态 / 运行记录</text>
+<text x="424" y="426" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="15" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">试连 · 试跑 · 立即执行 · 静默</text>
+<rect x="405" y="455" width="480" height="100" rx="12" fill="#eef3ff" stroke="#eef3ff" stroke-width="1.0"/>
+<text x="424" y="488" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="20" font-weight="600" fill="#12203a" text-anchor="start" opacity="1">数据源与主密钥</text>
+<text x="424" y="517" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="15" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">连接串 AES-256-GCM 加密落库</text>
+<text x="424" y="541" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="15" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">主密钥启动注入，VO 不回显连接串</text>
+<rect x="405" y="570" width="480" height="100" rx="12" fill="#eef3ff" stroke="#eef3ff" stroke-width="1.0"/>
+<text x="424" y="603" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="20" font-weight="600" fill="#12203a" text-anchor="start" opacity="1">SQL 只读校验</text>
+<text x="424" y="632" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="15" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">只读白名单 + 目标库 EXPLAIN 预检</text>
+<text x="424" y="656" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="15" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">执行用只读账号，超时直接 abort</text>
+<rect x="405" y="685" width="480" height="100" rx="12" fill="#eef3ff" stroke="#eef3ff" stroke-width="1.0"/>
+<text x="424" y="718" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="20" font-weight="600" fill="#12203a" text-anchor="start" opacity="1">扫描执行器 dcc.scan</text>
+<text x="424" y="747" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="15" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">取到点检查项；5 类判据；并发 4</text>
+<text x="424" y="771" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="15" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">异常每轮续命；恢复 / 停用 / 删除即停报</text>
+<line x1="340" y1="430" x2="380" y2="430" stroke="#7c8aa0" stroke-width="1.8" marker-end="url(#arrow)"/>
+<rect x="960" y="240" width="590" height="180" rx="16" fill="#ffffff" stroke="#c7d2e3" stroke-width="1.2"/>
+<text x="982" y="270" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="16" font-weight="600" fill="#5b6b82" text-anchor="start" opacity="1">存储</text>
+<rect x="980" y="286" width="180" height="110" rx="10" fill="#e6f7f4" stroke="#0f766e" stroke-width="1.0"/>
+<text x="996" y="320" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="18" font-weight="600" fill="#12203a" text-anchor="start" opacity="1">PostgreSQL</text>
+<text x="996" y="348" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="16" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">dcc_* 四表</text>
+<rect x="1175" y="286" width="180" height="110" rx="10" fill="#e6f7f4" stroke="#0f766e" stroke-width="1.0"/>
+<text x="1191" y="320" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="18" font-weight="600" fill="#12203a" text-anchor="start" opacity="1">Redis Stream</text>
+<text x="1191" y="348" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="16" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">jobx 任务队列</text>
+<rect x="1370" y="286" width="170" height="110" rx="10" fill="#e6f7f4" stroke="#0f766e" stroke-width="1.0"/>
+<text x="1386" y="320" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="18" font-weight="600" fill="#12203a" text-anchor="start" opacity="1">Consul</text>
+<text x="1386" y="348" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="16" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">服务注册 / 配置</text>
+<rect x="960" y="440" width="590" height="110" rx="16" fill="#ffffff" stroke="#b45309" stroke-width="1.2"/>
+<text x="982" y="474" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="19" font-weight="700" fill="#b45309" text-anchor="start" opacity="1">被检业务库</text>
+<text x="982" y="506" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="17" font-weight="400" fill="#12203a" text-anchor="start" opacity="1">PostgreSQL / MySQL / MariaDB / SQLite · 只读账号 · 连接串加密</text>
+<rect x="960" y="570" width="590" height="270" rx="16" fill="#ffffff" stroke="#c7d2e3" stroke-width="1.2"/>
+<text x="982" y="598" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="16" font-weight="600" fill="#5b6b82" text-anchor="start" opacity="1">平台服务</text>
+<rect x="980" y="612" width="550" height="62" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.0"/>
+<text x="996" y="636" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="18" font-weight="600" fill="#12203a" text-anchor="start" opacity="1">jobx-svr</text>
+<text x="996" y="660" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="16" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">tick 30s · 高频段 5min · 消费组单副本</text>
+<rect x="980" y="692" width="550" height="62" rx="10" fill="#fff4e3" stroke="#b45309" stroke-width="1.0"/>
+<text x="996" y="716" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="18" font-weight="600" fill="#12203a" text-anchor="start" opacity="1">alarm-svr</text>
+<text x="996" y="740" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="16" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">来源 dcc · 4+1 策略 · 合并窗口 90s · auto_recover</text>
+<rect x="980" y="772" width="550" height="50" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.0"/>
+<text x="996" y="803" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="17" font-weight="500" fill="#12203a" text-anchor="start" opacity="1">msg-svr   模板 / 通知渠道</text>
+<line x1="910" y1="330" x2="960" y2="330" stroke="#7c8aa0" stroke-width="1.8" marker-end="url(#arrow)"/>
+<line x1="910" y1="495" x2="960" y2="495" stroke="#7c8aa0" stroke-width="1.8" marker-end="url(#arrow)"/>
+<line x1="980" y1="643" x2="910" y2="700" stroke="#7c8aa0" stroke-width="1.8" marker-end="url(#arrow)"/>
+<line x1="910" y1="745" x2="980" y2="723" stroke="#7c8aa0" stroke-width="1.8" marker-end="url(#arrow)"/>
+<line x1="1100" y1="754" x2="1100" y2="772" stroke="#7c8aa0" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="60" y="920" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="26" font-weight="700" fill="#12203a" text-anchor="start" opacity="1">②  单个检查项的状态与销警语义</text>
+<line x1="60" y1="936" x2="1540" y2="936" stroke="#c9d5e5" stroke-width="1.2"/>
+<rect x="80" y="1010" width="260" height="110" rx="16" fill="#e6f7f4" stroke="#0f766e" stroke-width="1.4"/>
+<text x="210" y="1052" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="26" font-weight="700" fill="#0f766e" text-anchor="middle" opacity="1">Normal</text>
+<text x="210" y="1084" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="18" font-weight="400" fill="#5b6b82" text-anchor="middle" opacity="1">判据通过</text>
+<rect x="420" y="975" width="340" height="180" rx="16" fill="#fdecea" stroke="#b42318" stroke-width="1.4"/>
+<text x="590" y="1022" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="26" font-weight="700" fill="#b42318" text-anchor="middle" opacity="1">Breached / Error</text>
+<text x="590" y="1056" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="18" font-weight="400" fill="#5b6b82" text-anchor="middle" opacity="1">不符合预期 / SQL 执行失败</text>
+<text x="590" y="1084" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="17" font-weight="400" fill="#5b6b82" text-anchor="middle" opacity="1">同一指纹 checkCode</text>
+<rect x="840" y="975" width="320" height="180" rx="16" fill="#fff4e3" stroke="#b45309" stroke-width="1.4"/>
+<text x="1000" y="1022" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="26" font-weight="700" fill="#b45309" text-anchor="middle" opacity="1">Alarm Active</text>
+<text x="1000" y="1056" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="18" font-weight="400" fill="#5b6b82" text-anchor="middle" opacity="1">报警中心进行中</text>
+<text x="1000" y="1084" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="17" font-weight="400" fill="#5b6b82" text-anchor="middle" opacity="1">每轮 tick 重报一次</text>
+<rect x="1260" y="1010" width="280" height="110" rx="16" fill="#f1f5f9" stroke="#64748b" stroke-width="1.4"/>
+<text x="1400" y="1052" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="26" font-weight="700" fill="#475569" text-anchor="middle" opacity="1">Closed</text>
+<text x="1400" y="1084" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="18" font-weight="400" fill="#5b6b82" text-anchor="middle" opacity="1">窗口到期自动销警</text>
+<line x1="340" y1="1060" x2="420" y2="1060" stroke="#7c8aa0" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="380" y="1044" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="14" font-weight="400" fill="#5b6b82" text-anchor="middle" opacity="1">不通过</text>
+<path d="M420 1140 C380 1180 340 1180 340 1146" fill="none" stroke="#7c8aa0" stroke-width="1.6" marker-end="url(#arrow)"/>
+<text x="380" y="1196" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="15" font-weight="400" fill="#5b6b82" text-anchor="middle" opacity="1">恢复 / 停用 / 删除 → 停止上报</text>
+<line x1="760" y1="1060" x2="840" y2="1060" stroke="#7c8aa0" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="800" y="1044" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="14" font-weight="400" fill="#5b6b82" text-anchor="middle" opacity="1">trigger</text>
+<line x1="1160" y1="1060" x2="1260" y2="1060" stroke="#7c8aa0" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="1210" y="1044" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="14" font-weight="400" fill="#5b6b82" text-anchor="middle" opacity="1">90s</text>
+<path d="M900 975 C940 936 1060 936 1100 975" fill="none" stroke="#7c8aa0" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="1000" y="922" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="14" font-weight="400" fill="#5b6b82" text-anchor="middle" opacity="1">续命：每 tick 一次 trigger</text>
+<text x="60" y="1244" font-family="PingFang SC, Hiragino Sans GB, sans-serif" font-size="18" font-weight="400" fill="#5b6b82" text-anchor="start" opacity="1">异常持续 = 每轮重报一次保持 Active；数据恢复后 dcc 立刻停报，报警在合并窗口（默认 90s）到期后由报警中心恢复任务关闭。</text>
+</svg>

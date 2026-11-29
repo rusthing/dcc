@@ -1,0 +1,29 @@
+import { apiDelete, apiGet, apiGetList, apiGetPage, apiPost, apiPut, type QueryParams } from './client';
+import type {
+  DccCheckItemInput,
+  DccCheckItemModifyInput,
+  DccCheckItemVo,
+  DccCheckTestVo,
+  DccOverviewVo,
+  DccScanConfigVo,
+  Id,
+  PageRx,
+} from './types';
+
+const BASE = '/dcc/check-item';
+
+export const checkItemApi = {
+  page: (params?: QueryParams): Promise<PageRx<DccCheckItemVo>> => apiGetPage(`${BASE}/page`, params),
+  list: (params?: QueryParams): Promise<DccCheckItemVo[]> => apiGetList(`${BASE}/list`, params),
+  add: (input: DccCheckItemInput): Promise<DccCheckItemVo> => apiPost(BASE, input),
+  modify: (input: DccCheckItemModifyInput): Promise<DccCheckItemVo> => apiPut(BASE, input),
+  remove: (id: Id): Promise<DccCheckItemVo> => apiDelete(`${BASE}/${id}`),
+  /** 立即执行：照常落库、照常报警 */
+  run: (ids: Id[]): Promise<string> => apiPost(`${BASE}/run`, { ids }),
+  /** 试跑：不落库、不改状态、不报警 */
+  test: (id: Id): Promise<DccCheckTestVo> => apiPost(`${BASE}/test`, { id }),
+  silence: (id: Id, silenceUntilMs: number): Promise<unknown> =>
+    apiPost(`${BASE}/silence`, { id, silenceUntilMs }),
+  overview: (): Promise<DccOverviewVo> => apiGet(`${BASE}/overview`),
+  scanConfig: (): Promise<DccScanConfigVo> => apiGet(`${BASE}/scan-config`),
+};

@@ -1,0 +1,89 @@
+use robotech::macros::ctrl;
+
+/// # 检查项控制器
+///
+/// CRUD 用于维护规则本身；四个动作分别是立即执行、试跑、静默、总览。静态路径
+/// 排在 `{id}` 之前（由路由宏按声明顺序注册），避免 `overview` 被当成 ID。
+#[ctrl]
+struct DccCheckItemCtrl;
+
+use crate::dto::{DccCheckRunDto, DccCheckSilenceDto, DccCheckTestDto};
+use crate::vo::{DccCheckTestVo, DccOverviewVo, DccScanConfigVo};
+
+/// # 立即执行
+///
+/// 不等周期跑一次，照常落库、照常报警。
+#[utoipa::path(
+    post,
+    path = "/dcc/check-item/run",
+    request_body = DccCheckRunDto,
+    responses((status = OK, body = Ro<String>))
+)]
+#[debug_handler]
+#[log_call]
+pub async fn run_now(Json(dto): Json<DccCheckRunDto>) -> Result<Json<Ro<String>>, CtrlError> {
+    Ok(Json(DccCheckItemSvc::run_now(dto).await?))
+}
+
+/// # 试跑
+///
+/// 不落库、不改状态、不报警，只返回这条 SQL 现在判成什么；用于在线编辑 SQL 后
+/// 先验证再说。
+#[utoipa::path(
+    post,
+    path = "/dcc/check-item/test",
+    request_body = DccCheckTestDto,
+    responses((status = OK, body = Ro<DccCheckTestVo>))
+)]
+#[debug_handler]
+#[log_call]
+pub async fn test(
+    Json(dto): Json<DccCheckTestDto>,
+) -> Result<Json<Ro<DccCheckTestVo>>, CtrlError> {
+    Ok(Json(DccCheckItemSvc::test(dto).await?))
+}
+
+/// # 静默
+///
+/// 到点前该检查项的报警只落库不通知，恢复语义不变。
+#[utoipa::path(
+    post,
+    path = "/dcc/check-item/silence",
+    request_body = DccCheckSilenceDto,
+    responses((status = OK, body = Ro<DccCheckItemVo>))
+)]
+#[debug_handler]
+#[log_call]
+pub async fn silence(
+    Json(dto): Json<DccCheckSilenceDto>,
+) -> Result<Json<Ro<DccCheckItemVo>>, CtrlError> {
+    Ok(Json(DccCheckItemSvc::silence(dto).await?))
+}
+
+/// # 扫描计划配置
+///
+/// 返回 jobx 全局 tick 等只读参数，前端据此把检查周期限制成 tick 的整数倍。
+#[utoipa::path(
+    get,
+    path = "/dcc/check-item/scan-config",
+    responses((status = OK, body = Ro<DccScanConfigVo>))
+)]
+#[debug_handler]
+#[log_call]
+pub async fn scan_config() -> Result<Json<Ro<DccScanConfigVo>>, CtrlError> {
+    Ok(Json(DccCheckItemSvc::scan_config().await?))
+}
+
+/// # 总览
+///
+/// 检查项/数据源数量与正常、异常、执行失败、静默四类计数。
+#[utoipa::path(
+    get,
+    path = "/dcc/check-item/overview",
+    responses((status = OK, body = Ro<DccOverviewVo>))
+)]
+#[debug_handler]
+#[log_call]
+pub async fn overview() -> Result<Json<Ro<DccOverviewVo>>, CtrlError> {
+    Ok(Json(DccCheckItemSvc::overview().await?))
+}

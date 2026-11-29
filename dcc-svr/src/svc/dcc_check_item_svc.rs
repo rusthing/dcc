@@ -1,0 +1,817 @@
+//! # 检查项服务
+//!
+//! 包含检查项自身的 CRUD 钩子（校验 SQL 只读、数据源存在）与扫描主流程：
+//!
+//! ```text
+//! jobx tick (默认 30s)
+//!   └─ scan_once
+//!       ├─ 取到点的检查项（next_check_ms <= now）→ 并发执行 SQL + 判据 → 写 run + state
+//!       └─ 对所有「异常/执行失败」且启用的检查项按最新状态重报一次（续命）
+//! ```
+//!
+//! 恢复不在这一层做：状态回到 `Normal` 后不再上报，报警中心合并窗口到期自动销警。
+//! 每个检查项只存一行状态，`next_check_ms` 同时是执行租约——jobx 消费组保证同一
+//! 时刻只有一个副本在扫，崩溃则下一轮照常执行。
+
+use anyhow::anyhow;
+use idworker::next_id;
+use robotech::cst::user_id_cst::SYS_OPERATOR_USER_ID;
+use robotech::dao::DaoError;
+use robotech::db::get_db_conn;
+use robotech::macros::svc;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel,
+    PaginatorTrait, QueryFilter, Set,
+};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::task::JoinSet;
+use tracing::{error, info, warn};
+use wheel_rs::time_utils::now_ms;
+
+use crate::config::get_app_config;
+use crate::dic::{CheckStatus, ExpectKind};
+use crate::dto::{DccCheckRunDto, DccCheckSilenceDto, DccCheckTestDto};
+use crate::mo::dcc_check_item::Model as ItemModel;
+use crate::mo::dcc_check_item::{Column as ItemColumn, Entity as ItemEntity};
+use crate::mo::dcc_check_run::{
+    ActiveModel as RunActiveModel, Column as RunColumn, Entity as RunEntity,
+};
+use crate::mo::dcc_check_state::{
+    ActiveModel as StateActiveModel, Column as StateColumn, Entity as StateEntity,
+};
+use crate::mo::dcc_datasource::{Column as DsColumn, Entity as DsEntity};
+use crate::utils::alarm_utils::DccAlarmUtils;
+use crate::utils::datasource_pool::pool_for;
+use crate::utils::expect_utils::{EvalOutcome, ensure_text_column, eval, eval_rowset, params_of};
+use crate::utils::sql_guard::ensure_read_only;
+use crate::vo::{DccCheckTestVo, DccOverviewVo, DccScanConfigVo};
+
+#[svc(
+    before_add = DccCheckItemSvc::before_add_hook,
+    before_modify = DccCheckItemSvc::before_modify_hook
+)]
+pub struct DccCheckItemSvc;
+
+// SvcError 体积较大且返回类型由宏约定，无法 Box，放行该 lint
+#[allow(clippy::result_large_err)]
+impl DccCheckItemSvc {
+    // ========================================================================
+    // 写前钩子
+    // ========================================================================
+
+    /// # 新增前钩子：校验 SQL 只读、数据源存在
+    async fn before_add_hook<C: ConnectionTrait>(
+        add_dto: DccCheckItemAddDto,
+        db: &C,
+    ) -> Result<DccCheckItemAddDto, SvcError> {
+        if let Some(sql) = add_dto.check_sql.as_deref() {
+            ensure_read_only(sql).map_err(invalid)?;
+        }
+        if let Some(code) = add_dto.datasource_code.as_deref() {
+            ensure_datasource(code, db).await?;
+        }
+        if let Some(ms) = add_dto.interval_ms {
+            ensure_interval_multiple(ms.0)?;
+        }
+        if let (Some(sql), Some(code)) = (
+            add_dto.check_sql.as_deref(),
+            add_dto.datasource_code.as_deref(),
+        ) {
+            precheck_sql(code, sql, db).await?;
+        }
+        Ok(add_dto)
+    }
+
+    /// # 修改前钩子：只校验本次真正改动的字段
+    async fn before_modify_hook<C: ConnectionTrait>(
+        modify_dto: DccCheckItemModifyDto,
+        db: &C,
+    ) -> Result<DccCheckItemModifyDto, SvcError> {
+        if let Some(sql) = modify_dto.check_sql.as_deref() {
+            ensure_read_only(sql).map_err(invalid)?;
+        }
+        if let Some(code) = modify_dto.datasource_code.as_deref() {
+            ensure_datasource(code, db).await?;
+        }
+        if let Some(ms) = modify_dto.interval_ms {
+            ensure_interval_multiple(ms.0)?;
+        }
+        if let (Some(sql), Some(code)) = (
+            modify_dto.check_sql.as_deref(),
+            modify_dto.datasource_code.as_deref(),
+        ) {
+            precheck_sql(code, sql, db).await?;
+        }
+        Ok(modify_dto)
+    }
+
+    // ========================================================================
+    // 动作：立即执行 / 试跑 / 静默 / 总览
+    // ========================================================================
+
+    /// # 立即执行
+    ///
+    /// 不等周期，逐条跑一次并照常落库、照常报警（下一轮 tick 会把报警续上）。
+    pub async fn run_now(dto: DccCheckRunDto) -> Result<Ro<String>, SvcError> {
+        let db = get_db_conn()?;
+        let now = now_ms();
+        let mut ok = 0usize;
+        let mut failed = 0usize;
+        for id in dto.ids {
+            match ItemEntity::find_by_id(i64::try_from(id.0).unwrap_or(i64::MAX))
+                .one(db.as_ref())
+                .await
+                .map_err(db_err)?
+            {
+                Some(item) => match Self::check_one(&item, now).await {
+                    Ok(()) => ok += 1,
+                    Err(e) => {
+                        failed += 1;
+                        warn!("检查项<{}> 立即执行失败: {e:#}", item.code);
+                    }
+                },
+                None => {
+                    failed += 1;
+                    warn!("检查项 {id} 不存在，跳过");
+                }
+            }
+        }
+        Ok(
+            Ro::success(format!("执行完成：成功 {ok} 条，失败 {failed} 条"))
+                .extra(Some(format!("ok={ok};failed={failed}"))),
+        )
+    }
+
+    /// # 试跑
+    ///
+    /// 不落 run、不改状态、不报警；执行错误也直接放在结果里返回，便于在线编辑
+    /// SQL 时立刻看到原因。
+    pub async fn test(dto: DccCheckTestDto) -> Result<Ro<DccCheckTestVo>, SvcError> {
+        let db = get_db_conn()?;
+        let item = ItemEntity::find_by_id(i64::try_from(dto.id.0).unwrap_or(i64::MAX))
+            .one(db.as_ref())
+            .await
+            .map_err(db_err)?
+            .ok_or_else(|| SvcError::NotFound(format!("检查项 {} 不存在", dto.id)))?;
+        let now = now_ms();
+        let started = now_ms();
+
+        let ds = DsEntity::find()
+            .filter(DsColumn::Code.eq(&item.datasource_code))
+            .one(db.as_ref())
+            .await
+            .map_err(db_err)?
+            .ok_or_else(|| SvcError::NotFound(format!("数据源 {} 不存在", item.datasource_code)))?;
+
+        let pool = match pool_for(&ds).await {
+            Ok(pool) => pool,
+            Err(e) => {
+                return Ok(
+                    Ro::success("试跑失败：数据源连不上".to_string()).extra(Some(DccCheckTestVo {
+                        status: CheckStatus::Error,
+                        actual_json: "{}".to_string(),
+                        sample_json: None,
+                        row_count: 0,
+                        duration_ms: elapsed_ms(started),
+                        error_msg: Some(format!("{e:#}")),
+                        test_ms: now,
+                    })),
+                );
+            }
+        };
+
+        let rows = match run_sql(&pool, &item.check_sql, item.timeout_ms).await {
+            Ok(rows) => rows,
+            Err(e) => {
+                return Ok(
+                    Ro::success("试跑失败：SQL 执行错误".to_string()).extra(Some(DccCheckTestVo {
+                        status: CheckStatus::Error,
+                        actual_json: "{}".to_string(),
+                        sample_json: None,
+                        row_count: 0,
+                        duration_ms: elapsed_ms(started),
+                        error_msg: Some(format!("{e:#}")),
+                        test_ms: now,
+                    })),
+                );
+            }
+        };
+
+        let outcome = match Self::evaluate(&item, &pool, &rows, now).await {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                return Ok(
+                    Ro::success("试跑失败：判据无法计算".to_string()).extra(Some(DccCheckTestVo {
+                        status: CheckStatus::Error,
+                        actual_json: "{}".to_string(),
+                        sample_json: None,
+                        row_count: 0,
+                        duration_ms: elapsed_ms(started),
+                        error_msg: Some(format!("{e:#}")),
+                        test_ms: now,
+                    })),
+                );
+            }
+        };
+
+        Ok(
+            Ro::success(format!("试跑完成：{}", outcome.status.name_cn())).extra(Some(
+                DccCheckTestVo {
+                    status: outcome.status,
+                    actual_json: outcome.actual_json,
+                    sample_json: outcome.sample_json,
+                    row_count: outcome.row_count,
+                    duration_ms: elapsed_ms(started),
+                    error_msg: None,
+                    test_ms: now,
+                },
+            )),
+        )
+    }
+
+    /// # 静默
+    ///
+    /// 只改 `silence_until_ms`：到点前报警照常落库/合并，但不发通知。
+    pub async fn silence(dto: DccCheckSilenceDto) -> Result<Ro<DccCheckItemVo>, SvcError> {
+        let mut modify_dto = DccCheckItemModifyDto::default();
+        modify_dto.id = Some(dto.id);
+        modify_dto.silence_until_ms = Some(Some(U64(dto.silence_until_ms)));
+        modify_dto.remark = Some(dto.remark);
+        Self::modify::<DatabaseConnection>(modify_dto, None).await
+    }
+
+    /// # 扫描计划配置
+    ///
+    /// 只读：tick 是部署参数，检查项周期只能是它的整数倍。前端拿它做输入约束，
+    /// 避免运营填 45 秒却以为每 45 秒跑一次。
+    pub async fn scan_config() -> Result<Ro<DccScanConfigVo>, SvcError> {
+        let config = get_app_config()?.dcc.clone();
+        let tick_ms = config
+            .scan
+            .job
+            .interval_duration
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(30_000))
+            .unwrap_or(30_000);
+        Ok(Ro::success("查询成功".to_string()).extra(Some(DccScanConfigVo {
+            job_name: config.scan.job.name.clone(),
+            executor_code: config.scan.job.executor_code.clone(),
+            tick_ms,
+            concurrency: config.scan.concurrency,
+        })))
+    }
+
+    /// # 总览
+    ///
+    /// 一次扫表拿到界面顶部的计数器，不做缓存：数据量是「检查项」级别，不该
+    /// 为了省一次查询引入一致性问题。
+    pub async fn overview() -> Result<Ro<DccOverviewVo>, SvcError> {
+        let db = get_db_conn()?;
+        let now = i64::try_from(now_ms()).unwrap_or(i64::MAX);
+
+        let item_total = ItemEntity::find()
+            .count(db.as_ref())
+            .await
+            .map_err(db_err)?;
+        let item_enabled = ItemEntity::find()
+            .filter(ItemColumn::Enabled.eq(true))
+            .count(db.as_ref())
+            .await
+            .map_err(db_err)?;
+        let datasource_total = DsEntity::find().count(db.as_ref()).await.map_err(db_err)?;
+        let silenced_count = ItemEntity::find()
+            .filter(ItemColumn::Enabled.eq(true))
+            .filter(ItemColumn::SilenceUntilMs.gt(now))
+            .count(db.as_ref())
+            .await
+            .map_err(db_err)?;
+
+        let states = StateEntity::find().all(db.as_ref()).await.map_err(db_err)?;
+        let normal_count = states
+            .iter()
+            .filter(|s| s.status == CheckStatus::Normal.value())
+            .count() as u64;
+        let breached_count = states
+            .iter()
+            .filter(|s| s.status == CheckStatus::Breached.value())
+            .count() as u64;
+        let error_count = states
+            .iter()
+            .filter(|s| s.status == CheckStatus::Error.value())
+            .count() as u64;
+
+        Ok(
+            Ro::success("统计成功".to_string()).extra(Some(DccOverviewVo {
+                item_total,
+                item_enabled,
+                datasource_total,
+                normal_count,
+                breached_count,
+                error_count,
+                silenced_count,
+            })),
+        )
+    }
+
+    // ========================================================================
+    // 扫描主流程（jobx 执行器调用）
+    // ========================================================================
+
+    /// # 扫描一轮
+    ///
+    /// 1. 取所有启用的检查项与状态，挑出 `next_check_ms <= now` 的（首次没有状态
+    ///    也算到点）；
+    /// 2. 并发执行（`[dcc.scan].concurrency`），单条失败只记日志并落为「执行失败」，
+    ///    不影响整轮；
+    /// 3. 对仍在异常/失败状态的检查项重报一次报警（续命）；
+    /// 4. 清理超过保留天数的运行记录。
+    pub async fn scan_once() -> anyhow::Result<String> {
+        let db = get_db_conn()?;
+        let now = now_ms();
+        let now_i = i64::try_from(now).unwrap_or(i64::MAX);
+        let config = get_app_config()?.dcc.clone();
+
+        let items: Vec<ItemModel> = ItemEntity::find().all(db.as_ref()).await?;
+        let states = StateEntity::find().all(db.as_ref()).await.map_err(db_err)?;
+        let state_map: HashMap<i64, i64> = states
+            .iter()
+            .map(|s| (s.item_id, s.next_check_ms))
+            .collect();
+
+        let mut due = Vec::new();
+        for item in &items {
+            if !item.enabled {
+                continue;
+            }
+            // 没有状态 = 新检查项，第一轮就执行
+            if state_map.get(&item.id).is_none_or(|next| *next <= now_i) {
+                due.push(item.clone());
+            }
+        }
+
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(
+            usize::try_from(config.scan.concurrency.max(1)).unwrap_or(1),
+        ));
+        let mut set = JoinSet::new();
+        for item in due {
+            let permit = semaphore.clone().acquire_owned().await?;
+            set.spawn(async move {
+                let _permit = permit;
+                Self::check_one(&item, now).await
+            });
+        }
+
+        let mut executed = 0usize;
+        let mut failed = 0usize;
+        while let Some(result) = set.join_next().await {
+            match result {
+                Ok(Ok(())) => executed += 1,
+                Ok(Err(e)) => {
+                    failed += 1;
+                    error!("检查项执行失败: {e:#}");
+                }
+                Err(e) => {
+                    failed += 1;
+                    error!("检查项任务 panic/取消: {e}");
+                }
+            }
+        }
+
+        Self::renew_alarms(&items, now).await?;
+        Self::cleanup_orphan_states(db.as_ref(), &items).await?;
+        Self::cleanup_history(db.as_ref(), now_i, config.scan.history_retention_days).await?;
+
+        Ok(format!("本轮执行 {executed} 项，失败 {failed} 项"))
+    }
+
+    /// # 执行一个检查项
+    async fn check_one(item: &ItemModel, now: u64) -> anyhow::Result<()> {
+        let started = now_ms();
+        let db = get_db_conn()?;
+
+        let ds = DsEntity::find()
+            .filter(DsColumn::Code.eq(&item.datasource_code))
+            .one(db.as_ref())
+            .await?;
+        let Some(ds) = ds else {
+            let outcome = error_outcome(format!("数据源 {} 不存在", item.datasource_code));
+            let message = outcome.error_text();
+            Self::persist(
+                item,
+                &outcome,
+                now,
+                elapsed_ms(started),
+                Some(message.as_str()),
+            )
+            .await?;
+            return Ok(());
+        };
+
+        let pool = match pool_for(&ds).await {
+            Ok(pool) => pool,
+            Err(e) => {
+                let outcome = error_outcome(format!("{e:#}"));
+                let message = outcome.error_text();
+                Self::persist(
+                    item,
+                    &outcome,
+                    now,
+                    elapsed_ms(started),
+                    Some(message.as_str()),
+                )
+                .await?;
+                return Ok(());
+            }
+        };
+
+        let rows = match run_sql(&pool, &item.check_sql, item.timeout_ms).await {
+            Ok(rows) => rows,
+            Err(e) => {
+                let outcome = error_outcome(format!("{e:#}"));
+                let message = outcome.error_text();
+                Self::persist(
+                    item,
+                    &outcome,
+                    now,
+                    elapsed_ms(started),
+                    Some(message.as_str()),
+                )
+                .await?;
+                return Ok(());
+            }
+        };
+
+        let outcome = match Self::evaluate(item, &pool, &rows, now).await {
+            Ok(outcome) => outcome,
+            Err(e) => error_outcome(format!("{e:#}")),
+        };
+        let error_msg = if outcome.status == CheckStatus::Error {
+            Some(outcome.error_text())
+        } else {
+            None
+        };
+        Self::persist(
+            item,
+            &outcome,
+            now,
+            elapsed_ms(started),
+            error_msg.as_deref(),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// # 判据求值（rowset-match 需要第二条 SQL，其余走通用求值）
+    async fn evaluate(
+        item: &ItemModel,
+        pool: &sqlx::AnyPool,
+        rows: &[sqlx::any::AnyRow],
+        now: u64,
+    ) -> anyhow::Result<EvalOutcome> {
+        let kind = ExpectKind::from_i16(item.expect_kind)
+            .ok_or_else(|| anyhow!("未知判据类型: {}", item.expect_kind))?;
+        if kind == ExpectKind::RowsetMatch {
+            let params = params_of(item)?;
+            let expect_sql = params
+                .get("expectSql")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| anyhow!("rowset-match 判据缺少 expectSql"))?;
+            ensure_read_only(expect_sql).map_err(|e| anyhow!(e))?;
+            let expect_rows = run_sql(pool, expect_sql, item.timeout_ms).await?;
+            let sample_limit = usize::try_from(item.sample_limit.max(1)).unwrap_or(20);
+            return eval_rowset(rows, &expect_rows, sample_limit);
+        }
+
+        ensure_text_column(rows).map_err(|e| anyhow!(e))?;
+        eval(item, rows, now)
+    }
+
+    /// # 落库：运行记录 + 当前状态
+    async fn persist(
+        item: &ItemModel,
+        outcome: &EvalOutcome,
+        now: u64,
+        duration_ms: i32,
+        error_msg: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let db = get_db_conn()?;
+        let now_i = i64::try_from(now).unwrap_or(i64::MAX);
+        let operator = SYS_OPERATOR_USER_ID as i64;
+
+        let prev = StateEntity::find()
+            .filter(StateColumn::ItemId.eq(item.id))
+            .one(db.as_ref())
+            .await?;
+
+        let run = RunActiveModel {
+            id: Set(i64::try_from(next_id()?).unwrap_or(i64::MAX)),
+            item_id: Set(item.id),
+            check_ms: Set(now_i),
+            status: Set(outcome.status.value()),
+            actual_json: Set(Some(outcome.actual_json.clone())),
+            sample_json: Set(outcome.sample_json.clone()),
+            row_count: Set(outcome.row_count),
+            duration_ms: Set(duration_ms),
+            error_msg: Set(error_msg.map(str::to_string)),
+            creater_id: Set(operator),
+            create_ms: Set(now_i),
+            updater_id: Set(operator),
+            update_ms: Set(now_i),
+        };
+        run.insert(db.as_ref()).await?;
+
+        let was_breached = prev
+            .as_ref()
+            .is_some_and(|p| p.status == CheckStatus::Breached.value());
+        let breach_since_ms = if outcome.status == CheckStatus::Breached {
+            prev.as_ref()
+                .and_then(|p| {
+                    if was_breached {
+                        p.breach_since_ms
+                    } else {
+                        None
+                    }
+                })
+                .or(Some(now_i))
+        } else {
+            None
+        };
+        let recovered_ms = match outcome.status {
+            CheckStatus::Normal
+                if prev.is_some()
+                    && prev
+                        .as_ref()
+                        .is_some_and(|p| p.status != CheckStatus::Normal.value()) =>
+            {
+                Some(now_i)
+            }
+            CheckStatus::Normal => prev.as_ref().and_then(|p| p.recovered_ms),
+            _ => None,
+        };
+        let breach_count = if outcome.status.is_alarming() {
+            prev.as_ref()
+                .map_or(1, |p| p.breach_count.saturating_add(1))
+        } else {
+            0
+        };
+
+        let prev_last_ok = prev.as_ref().and_then(|p| p.last_ok_ms);
+        match prev {
+            Some(prev) => {
+                let mut active: StateActiveModel = prev.into_active_model();
+                active.status = Set(outcome.status.value());
+                active.breach_since_ms = Set(breach_since_ms);
+                active.last_ok_ms = Set(if outcome.status == CheckStatus::Normal {
+                    Some(now_i)
+                } else {
+                    prev_last_ok
+                });
+                active.last_run_ms = Set(Some(now_i));
+                active.next_check_ms = Set(now_i.saturating_add(item.interval_ms));
+                active.breach_count = Set(breach_count);
+                active.recovered_ms = Set(recovered_ms);
+                active.actual_json = Set(Some(outcome.actual_json.clone()));
+                active.sample_json = Set(outcome.sample_json.clone());
+                active.error_msg = Set(error_msg.map(str::to_string));
+                active.updater_id = Set(operator);
+                active.update_ms = Set(now_i);
+                active.update(db.as_ref()).await?;
+            }
+            None => {
+                let active = StateActiveModel {
+                    id: Set(i64::try_from(next_id()?).unwrap_or(i64::MAX)),
+                    item_id: Set(item.id),
+                    status: Set(outcome.status.value()),
+                    breach_since_ms: Set(breach_since_ms),
+                    last_ok_ms: Set((outcome.status == CheckStatus::Normal).then_some(now_i)),
+                    last_run_ms: Set(Some(now_i)),
+                    next_check_ms: Set(now_i.saturating_add(item.interval_ms)),
+                    breach_count: Set(breach_count),
+                    last_alert_ms: Set(None),
+                    recovered_ms: Set(recovered_ms),
+                    actual_json: Set(Some(outcome.actual_json.clone())),
+                    sample_json: Set(outcome.sample_json.clone()),
+                    error_msg: Set(error_msg.map(str::to_string)),
+                    creater_id: Set(operator),
+                    create_ms: Set(now_i),
+                    updater_id: Set(operator),
+                    update_ms: Set(now_i),
+                };
+                active.insert(db.as_ref()).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// # 异常续命：每轮按最新状态重报一次
+    ///
+    /// 只报「启用中」的检查项：停用/删除后立刻停止上报，报警中心窗口到期自动
+    /// 销警；这也是停用检查项的恢复语义。
+    async fn renew_alarms(items: &[ItemModel], now: u64) -> anyhow::Result<()> {
+        let db = get_db_conn()?;
+        let states = StateEntity::find().all(db.as_ref()).await.map_err(db_err)?;
+        let item_map: HashMap<i64, &ItemModel> = items.iter().map(|i| (i.id, i)).collect();
+        let now_i = i64::try_from(now).unwrap_or(i64::MAX);
+
+        for state in states {
+            let Some(status) = CheckStatus::from_i16(state.status) else {
+                continue;
+            };
+            if !status.is_alarming() {
+                continue;
+            }
+            let Some(item) = item_map.get(&state.item_id) else {
+                continue;
+            };
+            if !item.enabled {
+                continue;
+            }
+
+            let row_count = state
+                .actual_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                .and_then(|v| v.get("rowCount").and_then(serde_json::Value::as_i64))
+                .unwrap_or(0);
+
+            if let Err(e) = DccAlarmUtils::send(
+                item,
+                status,
+                state.actual_json.as_deref().unwrap_or("{}"),
+                state.sample_json.as_deref(),
+                row_count,
+                state.error_msg.as_deref(),
+            )
+            .await
+            {
+                warn!("检查项<{}> 报警上报失败: {e:#}", item.code);
+                continue;
+            }
+
+            let mut active: StateActiveModel = state.into_active_model();
+            active.last_alert_ms = Set(Some(now_i));
+            active.updater_id = Set(SYS_OPERATOR_USER_ID as i64);
+            active.update_ms = Set(now_i);
+            active.update(db.as_ref()).await?;
+        }
+        Ok(())
+    }
+
+    /// # 清理已删除检查项留下的状态行
+    ///
+    /// 删除是硬删，生成的 CRUD 没有级联钩子；状态行留着会继续出现在概览和状态
+    /// 列表里，看起来像「删了还在报警」。运行记录保留（那是历史证据），只删状态。
+    async fn cleanup_orphan_states(
+        db: &DatabaseConnection,
+        items: &[ItemModel],
+    ) -> anyhow::Result<()> {
+        let ids: Vec<i64> = items.iter().map(|item| item.id).collect();
+        let mut delete = StateEntity::delete_many();
+        if !ids.is_empty() {
+            delete = delete.filter(StateColumn::ItemId.is_not_in(ids));
+        }
+        delete.exec(db).await.map_err(db_err)?;
+        Ok(())
+    }
+
+    /// # 清理过期运行记录
+    async fn cleanup_history(
+        db: &DatabaseConnection,
+        now_i: i64,
+        retention_days: u32,
+    ) -> anyhow::Result<()> {
+        let retention_ms = i64::from(retention_days.max(1)) * 86_400_000;
+        let cutoff = now_i.saturating_sub(retention_ms);
+        let deleted = RunEntity::delete_many()
+            .filter(RunColumn::CheckMs.lt(cutoff))
+            .exec(db)
+            .await?;
+        if deleted.rows_affected > 0 {
+            info!(
+                "清理过期运行记录 {} 条（保留 {} 天）",
+                deleted.rows_affected, retention_days
+            );
+        }
+        Ok(())
+    }
+}
+
+// ============================================================================
+// 辅助
+// ============================================================================
+
+fn db_err(error: sea_orm::DbErr) -> SvcError {
+    SvcError::Dao(DaoError::Db(error))
+}
+
+/// # 检查周期必须是 jobx tick 的整数倍
+///
+/// 扫描每 tick 挑一次「到点」项，不是每条检查项一个计划；填 45 秒不会更准，只会
+/// 被推到下一个 tick。后端也拦一次，避免绕过界面直接调接口。
+fn ensure_interval_multiple(ms: u64) -> Result<(), SvcError> {
+    let tick = get_app_config()
+        .map(|config| {
+            config
+                .dcc
+                .scan
+                .job
+                .interval_duration
+                .map(|d| u64::try_from(d.as_millis()).unwrap_or(30_000))
+                .unwrap_or(30_000)
+        })
+        .unwrap_or(30_000);
+    if ms == 0 || ms % tick != 0 {
+        return Err(invalid(format!("检查周期必须是 {tick} 毫秒（jobx tick）的整数倍")));
+    }
+    Ok(())
+}
+
+fn invalid(msg: impl Into<String>) -> SvcError {
+    let mut error = validator::ValidationError::new("invalid_check");
+    error.message = Some(std::borrow::Cow::Owned(msg.into()));
+    SvcError::Validation(error)
+}
+
+/// # 保存前对目标库做一次语法预检
+///
+/// 用 `EXPLAIN <sql>` 让目标库自己解析：比通用 SQL 解析器准（方言、`::` 转换、
+/// 厂商扩展都不会误判），又不真正执行查询。数据源连不上时**放行并告警**——库
+/// 故障不应该连带把规则编辑也锁死；真正执行时仍会落 `Error` 状态并报警。
+async fn precheck_sql<C: ConnectionTrait>(code: &str, sql: &str, db: &C) -> Result<(), SvcError> {
+    let Some(ds) = DsEntity::find()
+        .filter(DsColumn::Code.eq(code))
+        .one(db)
+        .await
+        .map_err(db_err)?
+    else {
+        return Ok(());
+    };
+    let pool = match pool_for(&ds).await {
+        Ok(pool) => pool,
+        Err(e) => {
+            warn!("数据源<{code}> 暂不可用，跳过 SQL 语法预检: {e:#}");
+            return Ok(());
+        }
+    };
+    let explain = format!("EXPLAIN {sql}");
+    if let Err(e) = run_sql(&pool, &explain, 3_000).await {
+        return Err(invalid(format!("SQL 预检失败：{e}")));
+    }
+    Ok(())
+}
+
+async fn ensure_datasource<C: ConnectionTrait>(code: &str, db: &C) -> Result<(), SvcError> {
+    let exists = DsEntity::find()
+        .filter(DsColumn::Code.eq(code))
+        .one(db)
+        .await
+        .map_err(db_err)?
+        .is_some();
+    if !exists {
+        return Err(invalid(format!(
+            "数据源 {code} 不存在，请先在数据源页面维护"
+        )));
+    }
+    Ok(())
+}
+
+/// # 执行一条只读查询
+///
+/// 查询放进独立任务里跑，超时就把任务 abort：`sqlx` 的查询 future 借用了 SQL
+/// 字符串，不能直接塞进 `timeout`（需要 `'static`）；用 `spawn` + 拥有所有权的
+/// `String` 解决，同时保证超时的那一刻连接真的被掐断，而不是在后台慢慢跑。
+async fn run_sql(
+    pool: &sqlx::AnyPool,
+    sql: &str,
+    timeout_ms: i64,
+) -> anyhow::Result<Vec<sqlx::any::AnyRow>> {
+    let timeout = Duration::from_millis(u64::try_from(timeout_ms).unwrap_or(100).max(100));
+    let sql = sql.to_string();
+    let pool = pool.clone();
+    let mut handle =
+        tokio::spawn(async move { sqlx::query(sqlx::AssertSqlSafe(sql)).fetch_all(&pool).await });
+    match tokio::time::timeout(timeout, &mut handle).await {
+        Ok(Ok(Ok(rows))) => Ok(rows),
+        Ok(Ok(Err(e))) => Err(anyhow!("SQL 执行失败: {e}")),
+        Ok(Err(e)) => Err(anyhow!("SQL 执行任务异常: {e}")),
+        Err(_) => {
+            handle.abort();
+            Err(anyhow!("SQL 执行超时（>{timeout_ms}ms）"))
+        }
+    }
+}
+
+fn error_outcome(message: String) -> EvalOutcome {
+    EvalOutcome {
+        status: CheckStatus::Error,
+        actual_json: "{}".to_string(),
+        sample_json: None,
+        row_count: 0,
+        error: Some(message),
+    }
+}
+
+fn elapsed_ms(started: u64) -> i32 {
+    i32::try_from(now_ms().saturating_sub(started)).unwrap_or(i32::MAX)
+}
