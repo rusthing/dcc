@@ -1407,6 +1407,20 @@ ColnFKNameUse=No</a:ModelOptionsText>
 <a:LogicalAttribute.Mandatory>1</a:LogicalAttribute.Mandatory>
 <a:GlobalObjectID/>
 </o:EntityAttribute>
+<o:EntityAttribute Id="o2001">
+<a:ObjectID>6D6291D7-8E24-4039-B5C7-B0B4FC86548A</a:ObjectID>
+<a:Name>分组</a:Name>
+<a:Code>group_name</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>检查项分组名称，空表示未分组；列表按它分 tab
+@len 0..=50</a:Comment>
+<a:DataType>VA50</a:DataType>
+<a:Length>50</a:Length>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
 <o:EntityAttribute Id="o122">
 <a:ObjectID>62184EE6-58DC-4DCB-BC37-61B548588834</a:ObjectID>
 <a:Name>数据源编码</a:Name>

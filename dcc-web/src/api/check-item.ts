@@ -26,4 +26,6 @@ export const checkItemApi = {
     apiPost(`${BASE}/silence`, { id, silenceUntilMs }),
   overview: (): Promise<DccOverviewVo> => apiGet(`${BASE}/overview`),
   scanConfig: (): Promise<DccScanConfigVo> => apiGet(`${BASE}/scan-config`),
+  /** 已有的非空分组名，供列表 tab 和表单候选 */
+  groups: (): Promise<string[]> => apiGet(`${BASE}/groups`),
 };

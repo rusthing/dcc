@@ -21,7 +21,7 @@ use robotech::db::get_db_conn;
 use robotech::macros::svc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel,
-    PaginatorTrait, QueryFilter, Set,
+    PaginatorTrait, QueryFilter, QueryOrder, Set,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -240,6 +240,23 @@ impl DccCheckItemSvc {
         modify_dto.silence_until_ms = Some(Some(U64(dto.silence_until_ms)));
         modify_dto.remark = Some(dto.remark);
         Self::modify::<DatabaseConnection>(modify_dto, None).await
+    }
+
+    /// # 分组列表
+    ///
+    /// 只返回已有检查项的非空分组名，供列表 tab 和表单下拉使用；分组不是独立实体，
+    /// 由检查项自己的 `group_name` 决定，避免为了一个字符串再维护一张表。
+    pub async fn groups() -> Result<Ro<Vec<String>>, SvcError> {
+        let db = get_db_conn()?;
+        let rows = ItemEntity::find()
+            .filter(ItemColumn::GroupName.is_not_null())
+            .filter(ItemColumn::GroupName.ne(""))
+            .order_by_asc(ItemColumn::GroupName)
+            .all(db.as_ref())
+            .await
+            .map_err(db_err)?;
+        let groups = rows.into_iter().filter_map(|row| row.group_name).collect();
+        Ok(Ro::success("查询成功".to_string()).extra(Some(groups)))
     }
 
     /// # 扫描计划配置

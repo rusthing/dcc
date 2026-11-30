@@ -13,6 +13,9 @@ pub struct DccCheckItemDto {
     /// 名称
     /// @len 1..=100
     pub name: String,
+    /// 分组（空表示未分组）
+    /// @len 0..=50
+    pub group_name: Option<String>,
     /// 数据源编码（引用 `dcc_datasource.code`）
     /// @len 1..=50
     pub datasource_code: String,

@@ -13,7 +13,7 @@
  * 所有字段始终挂载，避免未访问过的 tab 不参与校验。
  */
 
-import { Alert, Col, Form, Input, InputNumber, Modal, Row, Segmented, Select, Tabs } from 'antd';
+import { Alert, AutoComplete, Col, Form, Input, InputNumber, Modal, Row, Segmented, Select, Tabs } from 'antd';
 import { useEffect, useState } from 'react';
 import type {
   DccCheckItemInput,
@@ -33,6 +33,7 @@ import { NotifyTargets } from './NotifyTargets';
 export interface CheckItemFormValues {
   code: string;
   name: string;
+  groupName?: string;
   datasourceCode: string;
   checkSql: string;
   expectKind: number;
@@ -52,6 +53,7 @@ const TAB_OF_FIELD: Record<string, TabKey> = {
   code: 'basic',
   name: 'basic',
   datasourceCode: 'basic',
+  groupName: 'basic',
   remark: 'basic',
   expectKind: 'rule',
   checkSql: 'rule',
@@ -69,6 +71,7 @@ export function toCheckItemInput(
   const base = {
     code: values.code.trim(),
     name: values.name.trim(),
+    groupName: values.groupName?.trim() || null,
     datasourceCode: values.datasourceCode.trim(),
     checkSql: values.checkSql.trim(),
     expectKind: values.expectKind as DccCheckItemInput['expectKind'],
@@ -88,6 +91,7 @@ export function CheckItemFormModal({
   open,
   editing,
   datasources,
+  groups,
   tickMs,
   submitting,
   onCancel,
@@ -96,6 +100,8 @@ export function CheckItemFormModal({
   open: boolean;
   editing: DccCheckItemVo | null;
   datasources: DccDatasourceVo[];
+  /** 已有分组名，用于输入候选；仍允许直接输入新分组 */
+  groups: string[];
   /** jobx 全局扫描 tick（毫秒），检查周期必须是它的整数倍 */
   tickMs: number;
   submitting: boolean;
@@ -126,6 +132,7 @@ export function CheckItemFormModal({
         ? {
             code: editing.code,
             name: editing.name,
+            groupName: editing.groupName ?? '',
             datasourceCode: editing.datasourceCode,
             checkSql: editing.checkSql,
             expectKind: editing.expectKind,
@@ -139,6 +146,7 @@ export function CheckItemFormModal({
         : {
             code: '',
             name: '',
+            groupName: '',
             datasourceCode: datasources[0]?.code ?? '',
             checkSql: '',
             expectKind: 0,
@@ -227,6 +235,23 @@ export function CheckItemFormModal({
             <Col span={12}>
               <Form.Item name="name" label="名称" rules={[{ required: true }]}>
                 <Input maxLength={100} placeholder="如 订单状态为空" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item
+                name="groupName"
+                label="分组"
+                extra="列表会按分组分 tab；留空归入未分组，也可以直接输入新分组。"
+              >
+                <AutoComplete
+                  allowClear
+                  maxLength={50}
+                  options={groups.map((group) => ({ value: group }))}
+                  placeholder="如 订单域"
+                  filterOption={(input, option) => String(option?.value ?? '').toLowerCase().includes(input.toLowerCase())}
+                />
               </Form.Item>
             </Col>
           </Row>

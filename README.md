@@ -60,6 +60,8 @@ dcc/
 
 表单按「基本信息 / 检查规则 / 执行调度 / 报警通知」四个 tab 分区；`code` 是报警指纹（`checkCode`），同一编码在报警中心只保留一条进行中的报警，所以编辑时锁定，不会随名称一起改。
 
+检查项可带一个自由文本的「分组」（`group_name`，50 字符内，空表示未分组）：不需要单独的分组表，避免为一个名字多维护一套实体；列表按已有分组分 tab，表单的「分组」输入会给出已有分组候选，也可以直接敲新名字。分组只影响浏览和筛选，不参与扫描与报警。
+
 检查项不保存负责人和接收人：接收人属于 msg 的消息中心，dcc 只上报报警事件。检查项页的「报警通知」直接调 msg-svr 的消息目标接口，读写的是同一份数据；同一严重程度（以及固定严重的执行失败）共用一组目标。`enabled` 是检查项自己的总开关，只在列表操作列切换（关掉后不扫描也不再续报），不放进新增/编辑表单；只想临时不通知用「静默」。
 
 图形模式通过 `POST /dcc/datasource/schema` 读取 `information_schema` / `sqlite_master` 得到表和字段：PG 排除系统 schema，MySQL/MariaDB 只看当前库，SQLite 逐表读 `pragma_table_info`。标识符引用、文本转换、freshness 的 epoch 毫秒表达式都按数据库类型生成，字符串字面量做单引号转义。
@@ -90,6 +92,7 @@ dcc/
 | `POST /dcc/check-item/run` | 立即执行一次 |
 | `POST /dcc/check-item/test` | 试跑：只返回判据结果，不落库、不报警 |
 | `POST /dcc/check-item/silence` | 设置静默截止时间 |
+| `GET /dcc/check-item/groups` | 返回已有的非空分组名，供列表 tab 和表单候选 |
 | `GET /dcc/check-item/scan-config` | 返回 jobx 计划名、执行器和实际 tick，供前端限制周期 |
 | `GET /dcc/check-item/overview` | 总数 / 启用数 / 各状态计数 |
 | `/dcc/datasource`、`/dcc/check-item` | CRUD |

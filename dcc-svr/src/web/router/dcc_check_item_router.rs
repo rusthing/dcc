@@ -10,5 +10,6 @@ use robotech::macros::router;
     ("/dcc/check-item/silence", post(silence)),
     ("/dcc/check-item/overview", get(overview)),
     ("/dcc/check-item/scan-config", get(scan_config)),
+    ("/dcc/check-item/groups", get(groups)),
 ])]
 struct DccCheckItemRouter;

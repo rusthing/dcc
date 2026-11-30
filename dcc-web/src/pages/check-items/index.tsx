@@ -20,6 +20,7 @@ import {
   Space,
   Switch,
   Table,
+  Tabs,
   Tag,
   Tooltip,
   Typography,
@@ -53,6 +54,8 @@ import { CheckItemFormModal, toCheckItemInput, type CheckItemFormValues } from '
 export default function CheckItemPage() {
   const { message } = App.useApp();
   const [keyword, setKeyword] = useState('');
+  const [groupName, setGroupName] = useState('');
+  const [groups, setGroups] = useState<string[]>([]);
   const page = usePaged<DccCheckItemVo>(checkItemApi.page, {}, 10);
   const [states, setStates] = useState<Record<string, DccCheckStateVo>>({});
   const [datasources, setDatasources] = useState<DccDatasourceVo[]>([]);
@@ -69,6 +72,15 @@ export default function CheckItemPage() {
   const [silenceTarget, setSilenceTarget] = useState<DccCheckItemVo | null>(null);
   const [silenceUntil, setSilenceUntil] = useState<Dayjs | null>(null);
 
+  const loadGroups = useCallback(async () => {
+    try {
+      setGroups(await checkItemApi.groups());
+    } catch {
+      // 分组只是导航辅助，接口失败时退回「全部」即可
+      setGroups([]);
+    }
+  }, []);
+
   const loadStates = useCallback(async () => {
     try {
       const list = await checkStateApi.list();
@@ -82,6 +94,7 @@ export default function CheckItemPage() {
 
   useEffect(() => {
     void loadStates();
+    void loadGroups();
     datasourceApi
       .page({ _page: 1, _size: 200, enabled: true })
       .then((result) => setDatasources(result.list))
@@ -115,6 +128,7 @@ export default function CheckItemPage() {
       }
       setFormOpen(false);
       page.reload();
+      void loadGroups();
     } catch (error) {
       message.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -190,6 +204,7 @@ export default function CheckItemPage() {
       await checkItemApi.remove(record.id);
       message.success('已删除');
       page.reload();
+      void loadGroups();
       void loadStates();
     } catch (error) {
       message.error(error instanceof Error ? error.message : String(error));
@@ -209,18 +224,32 @@ export default function CheckItemPage() {
             style={{ width: 220 }}
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
-            onSearch={(value) => page.search({ _keyword: value.trim() || undefined })}
+            onSearch={(value) => page.search({ _keyword: value.trim() || undefined, groupName: groupName || undefined })}
           />
           <Button icon={<ReloadOutlined />} onClick={() => { page.reload(); void loadStates(); }}>刷新</Button>
         </Space>
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增检查项</Button>
       </div>
 
+      {groups.length > 0 && (
+        <Tabs
+          activeKey={groupName}
+          onChange={(key) => {
+            setGroupName(key);
+            page.search({ _keyword: keyword.trim() || undefined, groupName: key || undefined });
+          }}
+          items={[
+            { key: '', label: '全部' },
+            ...groups.map((group) => ({ key: group, label: group })),
+          ]}
+        />
+      )}
+
       <Table<DccCheckItemVo>
         rowKey="id"
         loading={page.loading}
         dataSource={page.data.list}
-        scroll={{ x: 1280 }}
+        scroll={{ x: 1420 }}
         pagination={{
           current: page.pageNum,
           pageSize: page.pageSize,
@@ -295,6 +324,7 @@ export default function CheckItemPage() {
         open={formOpen}
         editing={editing}
         datasources={datasources}
+        groups={groups}
         tickMs={Number(scanConfig?.tickMs ?? 30000) || 30000}
         submitting={submitting}
         onCancel={() => setFormOpen(false)}

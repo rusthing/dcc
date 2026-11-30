@@ -90,6 +90,8 @@ export interface DccCheckItemVo extends AuditFields {
   id: Id;
   code: string;
   name: string;
+  /** 分组；空表示未分组 */
+  groupName?: string | null;
   datasourceCode: string;
   checkSql: string;
   expectKind: ExpectKind;
@@ -192,6 +194,8 @@ export type DccDatasourceModifyInput = Partial<Omit<DccDatasourceInput, 'url'>> 
 export interface DccCheckItemInput {
   code: string;
   name: string;
+  /** 分组；空表示未分组 */
+  groupName?: string | null;
   datasourceCode: string;
   checkSql: string;
   expectKind: ExpectKind;

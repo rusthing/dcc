@@ -29,6 +29,7 @@ use robotech::macros::api_doc;
     test,
     silence,
     overview,
+    groups,
     scan_config
 )]
 pub struct DccCheckItemApiDoc;

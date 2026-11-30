@@ -37,9 +37,7 @@ pub async fn run_now(Json(dto): Json<DccCheckRunDto>) -> Result<Json<Ro<String>>
 )]
 #[debug_handler]
 #[log_call]
-pub async fn test(
-    Json(dto): Json<DccCheckTestDto>,
-) -> Result<Json<Ro<DccCheckTestVo>>, CtrlError> {
+pub async fn test(Json(dto): Json<DccCheckTestDto>) -> Result<Json<Ro<DccCheckTestVo>>, CtrlError> {
     Ok(Json(DccCheckItemSvc::test(dto).await?))
 }
 
@@ -58,6 +56,20 @@ pub async fn silence(
     Json(dto): Json<DccCheckSilenceDto>,
 ) -> Result<Json<Ro<DccCheckItemVo>>, CtrlError> {
     Ok(Json(DccCheckItemSvc::silence(dto).await?))
+}
+
+/// # 分组列表
+///
+/// 返回检查项里已有的非空分组名；列表用它做 tab，表单用它做候选。
+#[utoipa::path(
+    get,
+    path = "/dcc/check-item/groups",
+    responses((status = OK, body = Ro<Vec<String>>))
+)]
+#[debug_handler]
+#[log_call]
+pub async fn groups() -> Result<Json<Ro<Vec<String>>>, CtrlError> {
+    Ok(Json(DccCheckItemSvc::groups().await?))
 }
 
 /// # 扫描计划配置

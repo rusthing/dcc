@@ -41,6 +41,7 @@ create table dcc_check_item (
    id                   INT8                 not null,
    code                 VARCHAR(50)          not null,
    name                 VARCHAR(100)         not null,
+   group_name           VARCHAR(50),
    datasource_code      VARCHAR(50)          not null,
    check_sql            TEXT                 not null,
    expect_kind          INT2                 not null,
@@ -61,6 +62,9 @@ create table dcc_check_item (
 
 comment on table dcc_check_item is
 '检查项：一条只读 SQL + 一种判据 + 一个周期';
+
+comment on column dcc_check_item.group_name is
+'检查项分组名称，空表示未分组；列表按它分 tab';
 
 comment on column dcc_check_item.expect_kind is
 '判据：0=不应存在，1=计数区间，2=单值比对，3=数据新鲜度，4=结果集一致';

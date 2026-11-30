@@ -4212,6 +4212,20 @@ PhysOpts=</a:ModelOptionsText>
 <a:Column.Mandatory>1</a:Column.Mandatory>
 <a:GlobalObjectID/>
 </o:Column>
+<o:Column Id="o3001">
+<a:ObjectID>A0EAE71D-A118-4DE3-B7A9-B8D4B26A7856</a:ObjectID>
+<a:Name>分组</a:Name>
+<a:Code>group_name</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>检查项分组名称，空表示未分组；列表按它分 tab
+@len 0..=50</a:Comment>
+<a:DataType>VARCHAR(50)</a:DataType>
+<a:Length>50</a:Length>
+<a:GlobalObjectID/>
+</o:Column>
 <o:Column Id="o124">
 <a:ObjectID>FCBE939A-5AF2-4791-9B78-FB269CB8FD04</a:ObjectID>
 <a:Name>数据源编码</a:Name>

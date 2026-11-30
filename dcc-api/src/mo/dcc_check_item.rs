@@ -19,6 +19,8 @@ pub struct Model {
     pub code: String,
     /// 名称
     pub name: String,
+    /// 分组（空表示未分组）
+    pub group_name: Option<String>,
     /// 数据源编码（引用 `dcc_datasource.code`）
     pub datasource_code: String,
     /// 检查 SQL（只允许单条 SELECT / WITH）
