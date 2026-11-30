@@ -34,6 +34,29 @@ comment on column dcc_datasource.url is
 '连接串密文（AES-256-GCM，base64(nonce||ciphertext)）';
 
 
+
+/*==============================================================*/
+/* Table: dcc_check_group                                       */
+/*==============================================================*/
+create table dcc_check_group (
+   id                   INT8                 not null,
+   tree_code            VARCHAR(30)          not null,
+   name                 VARCHAR(50)          not null,
+   remark               VARCHAR(200),
+   creater_id           INT8                 not null,
+   create_ms            INT8                 not null,
+   updater_id           INT8                 not null,
+   update_ms            INT8                 not null,
+   constraint PK_DCC_CHECK_GROUP primary key (id)
+);
+
+comment on table dcc_check_group is
+'检查项树形分组：独立表，层级完全由 tree_code 路径编码表达';
+
+comment on column dcc_check_group.tree_code is
+'路径枚举树编码：每层 3 位数字，如 001 / 001002；由服务端维护，字典序即树前序';
+
+
 /*==============================================================*/
 /* Table: dcc_check_item                                        */
 /*==============================================================*/
@@ -41,7 +64,7 @@ create table dcc_check_item (
    id                   INT8                 not null,
    code                 VARCHAR(50)          not null,
    name                 VARCHAR(100)         not null,
-   group_name           VARCHAR(50),
+   group_id             INT8,
    datasource_code      VARCHAR(50)          not null,
    check_sql            TEXT                 not null,
    expect_kind          INT2                 not null,
@@ -63,8 +86,8 @@ create table dcc_check_item (
 comment on table dcc_check_item is
 '检查项：一条只读 SQL + 一种判据 + 一个周期';
 
-comment on column dcc_check_item.group_name is
-'检查项分组名称，空表示未分组；列表按它分 tab';
+comment on column dcc_check_item.group_id is
+'所属分组ID（dcc_check_group.id），空表示未分组；分组是独立树形实体';
 
 comment on column dcc_check_item.expect_kind is
 '判据：0=不应存在，1=计数区间，2=单值比对，3=数据新鲜度，4=结果集一致';

@@ -5,7 +5,7 @@
  * dcc-web 当前没有登录页：会话从统一登录态读取，独立访问时使用系统账号 0。
  */
 
-import { DatabaseOutlined, FundOutlined, HistoryOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, DatabaseOutlined, FundOutlined, HistoryOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { Layout, Menu, Space, Tag, Typography } from 'antd';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 
@@ -28,10 +28,17 @@ export const NAV_ITEMS = [
     icon: <DatabaseOutlined />,
   },
   {
+    path: '/check-groups',
+    label: '分组',
+    title: '分组',
+    desc: '树形分组：任意层级，检查项按组归类；删除子树前先移走检查项',
+    icon: <ApartmentOutlined />,
+  },
+  {
     path: '/check-items',
     label: '检查项',
     title: '检查项',
-    desc: '一条只读 SQL + 一种判据 + 一个周期；可试跑、立即执行、临时静默',
+    desc: '一条只读 SQL + 一种判据 + 一个周期；左侧分组树按整棵子树筛选',
     icon: <SafetyCertificateOutlined />,
   },
   {
@@ -59,11 +66,13 @@ export default function AppLayout() {
   const current =
     NAV_ITEMS.find((item) => item.path === location.pathname) ??
     (location.pathname.startsWith('/check-items')
-      ? NAV_ITEMS[2]
-      : location.pathname.startsWith('/datasources')
+      ? NAV_ITEMS[3]
+      : location.pathname.startsWith('/check-groups')
+        ? NAV_ITEMS[2]
+        : location.pathname.startsWith('/datasources')
         ? NAV_ITEMS[1]
         : location.pathname.startsWith('/runs')
-          ? NAV_ITEMS[3]
+          ? NAV_ITEMS[4]
           : NAV_ITEMS[0]);
 
   return (

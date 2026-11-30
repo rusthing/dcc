@@ -26,6 +26,7 @@ export const checkItemApi = {
     apiPost(`${BASE}/silence`, { id, silenceUntilMs }),
   overview: (): Promise<DccOverviewVo> => apiGet(`${BASE}/overview`),
   scanConfig: (): Promise<DccScanConfigVo> => apiGet(`${BASE}/scan-config`),
-  /** 已有的非空分组名，供列表 tab 和表单候选 */
-  groups: (): Promise<string[]> => apiGet(`${BASE}/groups`),
+  /** 按分组树分页：treeCode 空=全部，__ungrouped=未分组，其它按整棵子树筛 */
+  pageByGroup: (params?: QueryParams): Promise<PageRx<DccCheckItemVo>> =>
+    apiGetPage(`${BASE}/page-by-group`, params),
 };

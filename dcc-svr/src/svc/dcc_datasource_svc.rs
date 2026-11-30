@@ -17,9 +17,9 @@ use tracing::info;
 
 use crate::dic::DatasourceKind;
 use crate::mo::dcc_datasource::Entity as DsEntity;
-use crate::vo::{DccColumnSchemaVo, DccDatasourceSchemaVo, DccTableSchemaVo};
 use crate::utils::datasource_pool;
 use crate::utils::secret_utils::encrypt;
+use crate::vo::{DccColumnSchemaVo, DccDatasourceSchemaVo, DccTableSchemaVo};
 
 #[svc(
     before_add = DccDatasourceSvc::before_add_hook,
@@ -66,14 +66,16 @@ impl DccDatasourceSvc {
             .map_err(|e| SvcError::Dao(DaoError::Db(e)))?
             .ok_or_else(|| SvcError::NotFound(format!("数据源 {id} 不存在")))?;
 
-        let pool = datasource_pool::pool_for(&ds).await.map_err(|e| {
-            SvcError::Runtime(anyhow!("数据源<{}>连接失败: {e}", ds.code))
-        })?;
+        let pool = datasource_pool::pool_for(&ds)
+            .await
+            .map_err(|e| SvcError::Runtime(anyhow!("数据源<{}>连接失败: {e}", ds.code)))?;
 
         sqlx::query("select 1")
             .fetch_one(&pool)
             .await
-            .map_err(|e| SvcError::Runtime(anyhow!("数据源<{}>执行 select 1 失败: {e}", ds.code)))?;
+            .map_err(|e| {
+                SvcError::Runtime(anyhow!("数据源<{}>执行 select 1 失败: {e}", ds.code))
+            })?;
 
         info!("数据源<{}>连接测试通过", ds.code);
         Ok(Ro::success(format!("数据源<{}>连接正常", ds.code)).extra(Some("OK".to_string())))
@@ -94,11 +96,12 @@ impl DccDatasourceSvc {
             .map_err(|e| SvcError::Dao(DaoError::Db(e)))?
             .ok_or_else(|| SvcError::NotFound(format!("数据源 {id} 不存在")))?;
 
-        let kind = DatasourceKind::from_i16(ds.kind)
-            .ok_or_else(|| SvcError::Runtime(anyhow!("数据源<{}>类型未知: {}", ds.code, ds.kind)))?;
-        let pool = datasource_pool::pool_for(&ds).await.map_err(|e| {
-            SvcError::Runtime(anyhow!("数据源<{}>连接失败: {e}", ds.code))
+        let kind = DatasourceKind::from_i16(ds.kind).ok_or_else(|| {
+            SvcError::Runtime(anyhow!("数据源<{}>类型未知: {}", ds.code, ds.kind))
         })?;
+        let pool = datasource_pool::pool_for(&ds)
+            .await
+            .map_err(|e| SvcError::Runtime(anyhow!("数据源<{}>连接失败: {e}", ds.code)))?;
 
         // key = (schema, table)，value = 字段；BTreeMap 让返回顺序稳定
         let mut tables: BTreeMap<(String, String), Vec<DccColumnSchemaVo>> = BTreeMap::new();
@@ -119,10 +122,13 @@ impl DccDatasourceSvc {
                     let table: String = row.try_get("table_name").unwrap_or_default();
                     let column: String = row.try_get("column_name").unwrap_or_default();
                     let data_type: String = row.try_get("data_type").unwrap_or_default();
-                    tables.entry((schema, table)).or_default().push(DccColumnSchemaVo {
-                        name: column,
-                        data_type,
-                    });
+                    tables
+                        .entry((schema, table))
+                        .or_default()
+                        .push(DccColumnSchemaVo {
+                            name: column,
+                            data_type,
+                        });
                 }
             }
             DatasourceKind::Mysql | DatasourceKind::Mariadb => {
@@ -135,16 +141,21 @@ impl DccDatasourceSvc {
                 )
                 .fetch_all(&pool)
                 .await
-                .map_err(|e| SvcError::Runtime(anyhow!("数据源<{}>读取表结构失败: {e}", ds.code)))?;
+                .map_err(|e| {
+                    SvcError::Runtime(anyhow!("数据源<{}>读取表结构失败: {e}", ds.code))
+                })?;
                 for row in rows {
                     let schema: String = row.try_get("table_schema").unwrap_or_default();
                     let table: String = row.try_get("table_name").unwrap_or_default();
                     let column: String = row.try_get("column_name").unwrap_or_default();
                     let data_type: String = row.try_get("data_type").unwrap_or_default();
-                    tables.entry((schema, table)).or_default().push(DccColumnSchemaVo {
-                        name: column,
-                        data_type,
-                    });
+                    tables
+                        .entry((schema, table))
+                        .or_default()
+                        .push(DccColumnSchemaVo {
+                            name: column,
+                            data_type,
+                        });
                 }
             }
             DatasourceKind::Sqlite => {
@@ -155,7 +166,9 @@ impl DccDatasourceSvc {
                 )
                 .fetch_all(&pool)
                 .await
-                .map_err(|e| SvcError::Runtime(anyhow!("数据源<{}>读取表列表失败: {e}", ds.code)))?;
+                .map_err(|e| {
+                    SvcError::Runtime(anyhow!("数据源<{}>读取表列表失败: {e}", ds.code))
+                })?;
                 for row in rows {
                     let table: String = row.try_get("name").unwrap_or_default();
                     // pragma_table_info 的表名不能绑参，只做单引号转义；表名来自
@@ -167,7 +180,10 @@ impl DccDatasourceSvc {
                     .fetch_all(&pool)
                     .await
                     .map_err(|e| {
-                        SvcError::Runtime(anyhow!("数据源<{}>读取表 {table} 字段失败: {e}", ds.code))
+                        SvcError::Runtime(anyhow!(
+                            "数据源<{}>读取表 {table} 字段失败: {e}",
+                            ds.code
+                        ))
                     })?;
                     let mut cols = Vec::with_capacity(columns.len());
                     for col in columns {
@@ -182,8 +198,15 @@ impl DccDatasourceSvc {
 
         let tables: Vec<DccTableSchemaVo> = tables
             .into_iter()
-            .map(|((schema, name), columns)| DccTableSchemaVo { schema, name, columns })
+            .map(|((schema, name), columns)| DccTableSchemaVo {
+                schema,
+                name,
+                columns,
+            })
             .collect();
-        Ok(Ro::success(format!("数据源<{}>共 {} 张表", ds.code, tables.len())).extra(Some(DccDatasourceSchemaVo { tables })))
+        Ok(
+            Ro::success(format!("数据源<{}>共 {} 张表", ds.code, tables.len()))
+                .extra(Some(DccDatasourceSchemaVo { tables })),
+        )
     }
 }

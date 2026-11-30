@@ -90,8 +90,8 @@ export interface DccCheckItemVo extends AuditFields {
   id: Id;
   code: string;
   name: string;
-  /** 分组；空表示未分组 */
-  groupName?: string | null;
+  /** 所属分组ID；空表示未分组 */
+  groupId?: Id | null;
   datasourceCode: string;
   checkSql: string;
   expectKind: ExpectKind;
@@ -194,8 +194,8 @@ export type DccDatasourceModifyInput = Partial<Omit<DccDatasourceInput, 'url'>> 
 export interface DccCheckItemInput {
   code: string;
   name: string;
-  /** 分组；空表示未分组 */
-  groupName?: string | null;
+  /** 所属分组ID；空表示未分组 */
+  groupId?: Id | null;
   datasourceCode: string;
   checkSql: string;
   expectKind: ExpectKind;
@@ -210,3 +210,40 @@ export interface DccCheckItemInput {
 }
 
 export type DccCheckItemModifyInput = Partial<DccCheckItemInput> & { id: Id };
+
+
+/** 检查分组 */
+export interface DccCheckGroupVo extends AuditFields {
+  id: Id;
+  /** 路径枚举树编码，字典序即树前序 */
+  treeCode: string;
+  /** 父分组编码 */
+  parentCode?: string | null;
+  name: string;
+  remark?: string | null;
+}
+
+/** 检查分组树节点（含计数） */
+export interface DccCheckGroupTreeVo {
+  id: Id;
+  treeCode: string;
+  parentCode?: string | null;
+  name: string;
+  remark?: string | null;
+  /** 本组直属检查项数 */
+  itemCount: number;
+  /** 含子树检查项数 */
+  totalItemCount: number;
+  children: DccCheckGroupTreeVo[];
+}
+
+/** 分组写入 */
+export interface DccCheckGroupInput {
+  name: string;
+  parentCode?: string | null;
+  remark?: string | null;
+}
+
+export interface DccCheckGroupModifyInput extends Partial<DccCheckGroupInput> {
+  id: Id;
+}

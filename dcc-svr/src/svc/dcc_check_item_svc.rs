@@ -21,7 +21,7 @@ use robotech::db::get_db_conn;
 use robotech::macros::svc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel,
-    PaginatorTrait, QueryFilter, QueryOrder, Set,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,6 +33,7 @@ use wheel_rs::time_utils::now_ms;
 use crate::config::get_app_config;
 use crate::dic::{CheckStatus, ExpectKind};
 use crate::dto::{DccCheckRunDto, DccCheckSilenceDto, DccCheckTestDto};
+use crate::mo::dcc_check_group::{Column as GroupColumn, Entity as GroupEntity};
 use crate::mo::dcc_check_item::Model as ItemModel;
 use crate::mo::dcc_check_item::{Column as ItemColumn, Entity as ItemEntity};
 use crate::mo::dcc_check_run::{
@@ -63,9 +64,17 @@ impl DccCheckItemSvc {
 
     /// # 新增前钩子：校验 SQL 只读、数据源存在
     async fn before_add_hook<C: ConnectionTrait>(
-        add_dto: DccCheckItemAddDto,
+        mut add_dto: DccCheckItemAddDto,
         db: &C,
     ) -> Result<DccCheckItemAddDto, SvcError> {
+        // 分组 ID 传 0 是「未分组」的显式写法；新分组 ID 是雪花号，永远不会是 0
+        if let Some(group) = add_dto.group_id.flatten() {
+            if group.0 == 0 {
+                add_dto.group_id = None;
+            } else {
+                ensure_check_group(group.0, db).await?;
+            }
+        }
         if let Some(sql) = add_dto.check_sql.as_deref() {
             ensure_read_only(sql).map_err(invalid)?;
         }
@@ -86,9 +95,19 @@ impl DccCheckItemSvc {
 
     /// # 修改前钩子：只校验本次真正改动的字段
     async fn before_modify_hook<C: ConnectionTrait>(
-        modify_dto: DccCheckItemModifyDto,
+        mut modify_dto: DccCheckItemModifyDto,
         db: &C,
     ) -> Result<DccCheckItemModifyDto, SvcError> {
+        // `group_id` 在 ModifyDto 上是 Option<Option<U64>>：外层=是否提交，
+        // 内层=具体值。JSON 里的 null 会被当成「没提交」，所以界面清空分组时
+        // 传 0；这里把它改写成 Some(None)，让 ActiveModel 明确写 NULL。
+        if let Some(group) = modify_dto.group_id.flatten() {
+            if group.0 == 0 {
+                modify_dto.group_id = Some(None);
+            } else {
+                ensure_check_group(group.0, db).await?;
+            }
+        }
         if let Some(sql) = modify_dto.check_sql.as_deref() {
             ensure_read_only(sql).map_err(invalid)?;
         }
@@ -242,21 +261,75 @@ impl DccCheckItemSvc {
         Self::modify::<DatabaseConnection>(modify_dto, None).await
     }
 
-    /// # 分组列表
+    /// # 按分组树分页
     ///
-    /// 只返回已有检查项的非空分组名，供列表 tab 和表单下拉使用；分组不是独立实体，
-    /// 由检查项自己的 `group_name` 决定，避免为了一个字符串再维护一张表。
-    pub async fn groups() -> Result<Ro<Vec<String>>, SvcError> {
+    /// 选中父分组时按整棵子树筛，而不是只筛直属检查项；`treeCode` 为空查全部，
+    /// `__ungrouped` 查未分组。关键字只匹配编码/名称。
+    pub async fn page_by_group(
+        dto: crate::dto::DccCheckGroupPageDto,
+    ) -> Result<Ro<robotech::api::PageRx<crate::vo::DccCheckItemVo>>, SvcError> {
+        use robotech::api::PageRx;
+        use sea_orm::QueryFilter;
+
         let db = get_db_conn()?;
-        let rows = ItemEntity::find()
-            .filter(ItemColumn::GroupName.is_not_null())
-            .filter(ItemColumn::GroupName.ne(""))
-            .order_by_asc(ItemColumn::GroupName)
+        let mut query = ItemEntity::find();
+        if let Some(tree_code) = dto.tree_code.as_deref() {
+            if tree_code == "__ungrouped" {
+                query = query.filter(ItemColumn::GroupId.is_null());
+            } else {
+                let subtree_ids: Vec<i64> = crate::mo::dcc_check_group::Entity::find()
+                    .filter(crate::mo::dcc_check_group::Column::TreeCode.starts_with(tree_code))
+                    .all(db.as_ref())
+                    .await
+                    .map_err(db_err)?
+                    .into_iter()
+                    .map(|g| g.id)
+                    .collect();
+                if subtree_ids.is_empty() {
+                    return Ok(Ro::success("查询成功".to_string()).extra(Some(
+                        PageRx::builder()
+                            .page_num(U64(1))
+                            .total(U64(0))
+                            .list(Vec::new())
+                            .build(),
+                    )));
+                }
+                query = query.filter(ItemColumn::GroupId.is_in(subtree_ids));
+            }
+        }
+        if let Some(keyword) = dto
+            .keyword
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            query = query.filter(
+                sea_orm::Condition::any()
+                    .add(ItemColumn::Code.contains(keyword))
+                    .add(ItemColumn::Name.contains(keyword)),
+            );
+        }
+        let page_num = dto.page_num.unwrap_or(1).max(1);
+        let page_size = dto.page_size.unwrap_or(10).clamp(1, 200);
+        let total = query.clone().count(db.as_ref()).await.map_err(db_err)?;
+        let rows = query
+            .order_by_asc(ItemColumn::Code)
+            .offset((page_num - 1) * page_size)
+            .limit(page_size)
             .all(db.as_ref())
             .await
             .map_err(db_err)?;
-        let groups = rows.into_iter().filter_map(|row| row.group_name).collect();
-        Ok(Ro::success("查询成功".to_string()).extra(Some(groups)))
+        let list = rows
+            .into_iter()
+            .map(crate::vo::DccCheckItemVo::from)
+            .collect();
+        Ok(Ro::success("查询成功".to_string()).extra(Some(
+            PageRx::builder()
+                .page_num(U64(page_num))
+                .total(U64(total))
+                .list(list)
+                .build(),
+        )))
     }
 
     /// # 扫描计划配置
@@ -271,12 +344,14 @@ impl DccCheckItemSvc {
             .interval_duration
             .map(|d| u64::try_from(d.as_millis()).unwrap_or(30_000))
             .unwrap_or(30_000);
-        Ok(Ro::success("查询成功".to_string()).extra(Some(DccScanConfigVo {
-            job_name: config.scan.job.name.clone(),
-            executor_code: config.scan.job.executor_code.clone(),
-            tick_ms,
-            concurrency: config.scan.concurrency,
-        })))
+        Ok(
+            Ro::success("查询成功".to_string()).extra(Some(DccScanConfigVo {
+                job_name: config.scan.job.name.clone(),
+                executor_code: config.scan.job.executor_code.clone(),
+                tick_ms,
+                concurrency: config.scan.concurrency,
+            })),
+        )
     }
 
     /// # 总览
@@ -726,6 +801,22 @@ fn db_err(error: sea_orm::DbErr) -> SvcError {
 ///
 /// 扫描每 tick 挑一次「到点」项，不是每条检查项一个计划；填 45 秒不会更准，只会
 /// 被推到下一个 tick。后端也拦一次，避免绕过界面直接调接口。
+/// # 校验分组存在
+///
+/// 分组 ID 由雪花生成，0 已被借去表示「未分组」，所以这里只处理非 0 值。
+async fn ensure_check_group<C: ConnectionTrait>(group_id: u64, db: &C) -> Result<(), SvcError> {
+    let exists = GroupEntity::find()
+        .filter(GroupColumn::Id.eq(i64::try_from(group_id).unwrap_or(i64::MAX)))
+        .one(db)
+        .await
+        .map_err(db_err)?
+        .is_some();
+    if !exists {
+        return Err(invalid(format!("分组 {group_id} 不存在")));
+    }
+    Ok(())
+}
+
 fn ensure_interval_multiple(ms: u64) -> Result<(), SvcError> {
     let tick = get_app_config()
         .map(|config| {
@@ -739,7 +830,9 @@ fn ensure_interval_multiple(ms: u64) -> Result<(), SvcError> {
         })
         .unwrap_or(30_000);
     if ms == 0 || ms % tick != 0 {
-        return Err(invalid(format!("检查周期必须是 {tick} 毫秒（jobx tick）的整数倍")));
+        return Err(invalid(format!(
+            "检查周期必须是 {tick} 毫秒（jobx tick）的整数倍"
+        )));
     }
     Ok(())
 }

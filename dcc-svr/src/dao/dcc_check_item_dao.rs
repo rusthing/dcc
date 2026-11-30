@@ -7,7 +7,6 @@ use robotech::macros::dao;
     like_columns: [
         Column::Code,
         Column::Name,
-        Column::GroupName,
         Column::Remark,
     ],
 )]

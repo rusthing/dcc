@@ -8,7 +8,8 @@
  * 所有检查项共用。因此同一严重程度的检查项共享一组目标，不是每条检查项一份。
  */
 
-import { App, Alert, Button, Empty, Form, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
+import { App, Alert, Button, Empty, Form, Input, Select, Space, Table, Tag, Typography } from 'antd';
+import { Modal } from '../../lib/federated-overlay';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { msgApi, type MsgChannelRow, type MsgMessageRow, type MsgMessageTargetRow, type MsgTargetCategoryRow, type MsgTargetCategoryChannelRow, type MsgMessageTargetChannelRow } from '../../api/msg';
 import { SEVERITY_LABEL } from '../../dic';

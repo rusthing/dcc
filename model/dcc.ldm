@@ -1409,16 +1409,15 @@ ColnFKNameUse=No</a:ModelOptionsText>
 </o:EntityAttribute>
 <o:EntityAttribute Id="o2001">
 <a:ObjectID>6D6291D7-8E24-4039-B5C7-B0B4FC86548A</a:ObjectID>
-<a:Name>分组</a:Name>
-<a:Code>group_name</a:Code>
+<a:Name>分组ID</a:Name>
+<a:Code>group_id</a:Code>
 <a:CreationDate>1795918430</a:CreationDate>
 <a:Creator>张柏子</a:Creator>
 <a:ModificationDate>1795918430</a:ModificationDate>
 <a:Modifier>张柏子</a:Modifier>
-<a:Comment>检查项分组名称，空表示未分组；列表按它分 tab
-@len 0..=50</a:Comment>
-<a:DataType>VA50</a:DataType>
-<a:Length>50</a:Length>
+<a:Comment>所属分组ID（dcc_check_group.id），空表示未分组；分组是独立树形实体</a:Comment>
+<a:DataType>LI</a:DataType>
+<a:Length>8</a:Length>
 <a:GlobalObjectID/>
 </o:EntityAttribute>
 <o:EntityAttribute Id="o122">
@@ -2096,6 +2095,148 @@ ColnFKNameUse=No</a:ModelOptionsText>
 </o:EntityAttribute>
 <o:EntityAttribute Id="o172">
 <a:ObjectID>1C78BC22-6BA8-46FB-AFE7-018BF65D5681</a:ObjectID>
+<a:Name>更新时间戳</a:Name>
+<a:Code>update_ms</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>更新时间戳（毫秒）</a:Comment>
+<a:DataType>LI</a:DataType>
+<a:Length>8</a:Length>
+<a:LogicalAttribute.Mandatory>1</a:LogicalAttribute.Mandatory>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
+</c:Attributes>
+</o:Entity>
+<o:Entity Id="o2101">
+<a:ObjectID>5EB30A02-48F9-482F-BACD-7E7589FE3C32</a:ObjectID>
+<a:Name>检查分组</a:Name>
+<a:Code>dcc_check_group</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>检查项树形分组：独立实体，层级完全由 tree_code 路径编码表达，字典序即树的前序</a:Comment>
+<a:GlobalObjectID/>
+<c:Identifiers>
+<o:Identifier Id="o2102">
+<a:ObjectID>B1440A39-3BC6-403A-ACE4-E2D90B4A186C</a:ObjectID>
+<a:Name>Identifier_1</a:Name>
+<a:Code>Identifier_1</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:GlobalObjectID/>
+<c:Identifier.Attributes>
+<o:EntityAttribute Ref="o2103"/>
+</c:Identifier.Attributes>
+</o:Identifier>
+</c:Identifiers>
+<c:PrimaryIdentifier>
+<o:Identifier Ref="o2102"/>
+</c:PrimaryIdentifier>
+<c:Attributes>
+<o:EntityAttribute Id="o2103">
+<a:ObjectID>E85F028B-4994-485B-9B2B-4EF949AD3CC2</a:ObjectID>
+<a:Name>主键ID</a:Name>
+<a:Code>id</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>主键（雪花ID）</a:Comment>
+<a:DataType>LI</a:DataType>
+<a:Length>8</a:Length>
+<a:LogicalAttribute.Mandatory>1</a:LogicalAttribute.Mandatory>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
+<o:EntityAttribute Id="o2104">
+<a:ObjectID>07F015B3-2E65-4437-8CB7-EF1B74B24C39</a:ObjectID>
+<a:Name>树编码</a:Name>
+<a:Code>tree_code</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>路径枚举树编码：每层 3 位数字，如 001 / 001002；由服务端维护，字典序即树前序</a:Comment>
+<a:DataType>VA30</a:DataType>
+<a:Length>30</a:Length>
+<a:LogicalAttribute.Mandatory>1</a:LogicalAttribute.Mandatory>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
+<o:EntityAttribute Id="o2106">
+<a:ObjectID>9047FF6F-592B-40C8-94E4-B29E3A628A9F</a:ObjectID>
+<a:Name>分组名称</a:Name>
+<a:Code>name</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>分组名称，同一父节点下不要重名</a:Comment>
+<a:DataType>VA50</a:DataType>
+<a:Length>50</a:Length>
+<a:LogicalAttribute.Mandatory>1</a:LogicalAttribute.Mandatory>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
+<o:EntityAttribute Id="o2107">
+<a:ObjectID>4D7916DB-25E5-424D-8A08-8BEB89280CFB</a:ObjectID>
+<a:Name>备注</a:Name>
+<a:Code>remark</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>备注</a:Comment>
+<a:DataType>VA200</a:DataType>
+<a:Length>200</a:Length>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
+<o:EntityAttribute Id="o2108">
+<a:ObjectID>757AB187-E91A-42A2-A4B8-75C18E3AC031</a:ObjectID>
+<a:Name>创建者ID</a:Name>
+<a:Code>creater_id</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>创建者ID</a:Comment>
+<a:DataType>LI</a:DataType>
+<a:Length>8</a:Length>
+<a:LogicalAttribute.Mandatory>1</a:LogicalAttribute.Mandatory>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
+<o:EntityAttribute Id="o2109">
+<a:ObjectID>68A875A7-D643-48E2-8B11-B3E6C1AA9827</a:ObjectID>
+<a:Name>创建时间戳</a:Name>
+<a:Code>create_ms</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>创建时间戳（毫秒）</a:Comment>
+<a:DataType>LI</a:DataType>
+<a:Length>8</a:Length>
+<a:LogicalAttribute.Mandatory>1</a:LogicalAttribute.Mandatory>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
+<o:EntityAttribute Id="o2110">
+<a:ObjectID>8752FC84-5D45-4099-8B21-F6D42F0808B5</a:ObjectID>
+<a:Name>更新者ID</a:Name>
+<a:Code>updater_id</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>更新者ID</a:Comment>
+<a:DataType>LI</a:DataType>
+<a:Length>8</a:Length>
+<a:LogicalAttribute.Mandatory>1</a:LogicalAttribute.Mandatory>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
+<o:EntityAttribute Id="o2111">
+<a:ObjectID>C3C3EDCE-F8CD-45C3-9518-A4938A8B58BD</a:ObjectID>
 <a:Name>更新时间戳</a:Name>
 <a:Code>update_ms</a:Code>
 <a:CreationDate>1795918430</a:CreationDate>

@@ -5,7 +5,8 @@
  * 页面永远不回显旧连接串。
  */
 
-import { Form, Input, InputNumber, Modal, Select, Switch } from 'antd';
+import { Form, Input, InputNumber, Select, Switch } from 'antd';
+import { Modal } from '../../lib/federated-overlay';
 import type { DccDatasourceInput, DccDatasourceModifyInput, DccDatasourceVo } from '../../api/types';
 import { DATASOURCE_KIND_OPTIONS } from '../../dic';
 

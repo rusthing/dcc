@@ -1,0 +1,23 @@
+.dcc-federated {
+  height: 100%;
+  min-height: 100%;
+  overflow: auto;
+  background: var(--dcc-bg);
+}
+
+.dcc-federated .dcc-layout {
+  min-height: 100%;
+}
+
+.dcc-federated[data-theme='dark'] {
+  --dcc-bg: #141414;
+  --dcc-border: #303030;
+  --dcc-text: #e6e6e6;
+}
+
+.dcc-federated[data-theme='dark'] .dcc-sider,
+.dcc-federated[data-theme='dark'] .dcc-header,
+.dcc-federated[data-theme='dark'] .dcc-brand {
+  background: #1f1f1f;
+  color: #e6e6e6;
+}

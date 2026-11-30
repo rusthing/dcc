@@ -1,3 +1,5 @@
+pub mod dcc_check_group_tree_vo;
+pub mod dcc_check_group_vo;
 pub mod dcc_check_item_vo;
 pub mod dcc_check_run_vo;
 pub mod dcc_check_state_vo;
@@ -7,6 +9,8 @@ pub mod dcc_datasource_vo;
 pub mod dcc_overview_vo;
 pub mod dcc_scan_config_vo;
 
+pub use dcc_check_group_tree_vo::*;
+pub use dcc_check_group_vo::*;
 pub use dcc_check_item_vo::*;
 pub use dcc_check_run_vo::*;
 pub use dcc_check_state_vo::*;

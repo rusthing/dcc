@@ -7,7 +7,7 @@ use robotech::macros::ctrl;
 #[ctrl]
 struct DccCheckItemCtrl;
 
-use crate::dto::{DccCheckRunDto, DccCheckSilenceDto, DccCheckTestDto};
+use crate::dto::{DccCheckGroupPageDto, DccCheckRunDto, DccCheckSilenceDto, DccCheckTestDto};
 use crate::vo::{DccCheckTestVo, DccOverviewVo, DccScanConfigVo};
 
 /// # 立即执行
@@ -58,18 +58,26 @@ pub async fn silence(
     Ok(Json(DccCheckItemSvc::silence(dto).await?))
 }
 
-/// # 分组列表
+/// # 按分组树分页
 ///
-/// 返回检查项里已有的非空分组名；列表用它做 tab，表单用它做候选。
+/// 选中父分组时按整棵子树筛；`treeCode` 空=全部，`__ungrouped`=未分组。
 #[utoipa::path(
     get,
-    path = "/dcc/check-item/groups",
-    responses((status = OK, body = Ro<Vec<String>>))
+    path = "/dcc/check-item/page-by-group",
+    params(
+        ("treeCode" = Option<String>, Query, description = "分组树编码；空=全部，__ungrouped=未分组"),
+        ("keyword" = Option<String>, Query, description = "编码/名称关键字"),
+        ("pageNum" = Option<u64>, Query, description = "页码"),
+        ("pageSize" = Option<u64>, Query, description = "页大小")
+    ),
+    responses((status = OK, body = Ro<PageRx<DccCheckItemVo>>))
 )]
 #[debug_handler]
 #[log_call]
-pub async fn groups() -> Result<Json<Ro<Vec<String>>>, CtrlError> {
-    Ok(Json(DccCheckItemSvc::groups().await?))
+pub async fn page_by_group(
+    Query(dto): Query<DccCheckGroupPageDto>,
+) -> Result<Json<Ro<PageRx<DccCheckItemVo>>>, CtrlError> {
+    Ok(Json(DccCheckItemSvc::page_by_group(dto).await?))
 }
 
 /// # 扫描计划配置

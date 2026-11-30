@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import { federation } from '@module-federation/vite';
 
 /**
  * # 规范化 base
@@ -26,12 +27,30 @@ export default defineConfig(({ mode }) => {
   const proxyTarget = env.VITE_PROXY_TARGET || 'http://127.0.0.1:9013';
   const msgProxyTarget = env.VITE_MSG_PROXY_TARGET || 'http://127.0.0.1:9002';
   const base = normalizeBase(env.VITE_PUBLIC_BASE);
+  // React 必须与 uiam / 其它控制台单例共享，否则联邦窗口里会出现两份 hooks。
+  const sharedReact = { singleton: true, allowNodeModulesSuffixMatch: true } as const;
 
   return {
     base,
-    plugins: [react()],
+    plugins: [
+      federation({
+        name: 'dcc-web',
+        filename: 'remoteEntry.js',
+        exposes: { './dcc-app': './src/federation/DccFederatedApp.tsx' },
+        shared: {
+          react: sharedReact,
+          'react/jsx-runtime': sharedReact,
+          'react-dom': sharedReact,
+          'react-dom/client': sharedReact,
+        },
+        bundleAllCSS: true,
+        manifest: true,
+      }),
+      react(),
+    ],
     server: {
       port: 5177,
+      origin: env.VITE_DEV_ORIGIN?.trim() || 'http://localhost:5177',
       proxy: {
         '/dcc': {
           target: proxyTarget,

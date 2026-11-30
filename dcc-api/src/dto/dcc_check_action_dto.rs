@@ -59,3 +59,30 @@ pub struct DccDatasourceSchemaDto {
     /// 数据源 ID
     pub id: U64,
 }
+
+/// # 按分组树编码查询
+///
+/// `treeCode` 是分组路径编码（如 001002），不是分组 ID；用于取子树计数与面包屑。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DccCheckGroupTreeQueryDto {
+    /// 分组树编码
+    /// @len 3..=30
+    pub tree_code: String,
+}
+
+/// # 按分组树分页查询检查项
+///
+/// `treeCode` 为空表示全部；传 `__ungrouped` 表示未分组；其它值按整棵子树筛选。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DccCheckGroupPageDto {
+    /// 分组树编码；空=全部，__ungrouped=未分组
+    pub tree_code: Option<String>,
+    /// 编码/名称关键字
+    pub keyword: Option<String>,
+    /// 页码（从 1 开始）
+    pub page_num: Option<u64>,
+    /// 页大小（1..=200）
+    pub page_size: Option<u64>,
+}

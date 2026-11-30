@@ -13,11 +13,14 @@
  * 所有字段始终挂载，避免未访问过的 tab 不参与校验。
  */
 
-import { Alert, AutoComplete, Col, Form, Input, InputNumber, Modal, Row, Segmented, Select, Tabs } from 'antd';
+import { Alert, Col, Form, Input, InputNumber, Row, Segmented, Select, Tabs, TreeSelect } from 'antd';
+import { Modal } from '../../lib/federated-overlay';
+import type { TreeSelectProps } from 'antd';
 import { useEffect, useState } from 'react';
 import type {
   DccCheckItemInput,
   DccCheckItemModifyInput,
+  DccCheckGroupTreeVo,
   DccCheckItemVo,
   DccDatasourceVo,
   ExpectKind,
@@ -33,7 +36,7 @@ import { NotifyTargets } from './NotifyTargets';
 export interface CheckItemFormValues {
   code: string;
   name: string;
-  groupName?: string;
+  groupId?: string | null;
   datasourceCode: string;
   checkSql: string;
   expectKind: number;
@@ -53,7 +56,7 @@ const TAB_OF_FIELD: Record<string, TabKey> = {
   code: 'basic',
   name: 'basic',
   datasourceCode: 'basic',
-  groupName: 'basic',
+  groupId: 'basic',
   remark: 'basic',
   expectKind: 'rule',
   checkSql: 'rule',
@@ -64,6 +67,14 @@ const TAB_OF_FIELD: Record<string, TabKey> = {
   timeoutMs: 'schedule',
 };
 
+function toGroupTreeData(list: DccCheckGroupTreeVo[]): NonNullable<TreeSelectProps['treeData']> {
+  return list.map((node) => ({
+    value: node.id,
+    title: node.name,
+    children: toGroupTreeData(node.children),
+  }));
+}
+
 export function toCheckItemInput(
   values: CheckItemFormValues,
   editing: DccCheckItemVo | null,
@@ -71,7 +82,9 @@ export function toCheckItemInput(
   const base = {
     code: values.code.trim(),
     name: values.name.trim(),
-    groupName: values.groupName?.trim() || null,
+    // 0 是后端约定的「显式未分组」：修改时 JSON null 会被当成字段没提交，
+    // 无法把已有分组清掉。新增传 0 与传 null 等价。
+    groupId: values.groupId || '0',
     datasourceCode: values.datasourceCode.trim(),
     checkSql: values.checkSql.trim(),
     expectKind: values.expectKind as DccCheckItemInput['expectKind'],
@@ -91,7 +104,7 @@ export function CheckItemFormModal({
   open,
   editing,
   datasources,
-  groups,
+  groupTree,
   tickMs,
   submitting,
   onCancel,
@@ -100,8 +113,8 @@ export function CheckItemFormModal({
   open: boolean;
   editing: DccCheckItemVo | null;
   datasources: DccDatasourceVo[];
-  /** 已有分组名，用于输入候选；仍允许直接输入新分组 */
-  groups: string[];
+  /** 树形分组，供 TreeSelect 选择 */
+  groupTree: DccCheckGroupTreeVo[];
   /** jobx 全局扫描 tick（毫秒），检查周期必须是它的整数倍 */
   tickMs: number;
   submitting: boolean;
@@ -132,7 +145,7 @@ export function CheckItemFormModal({
         ? {
             code: editing.code,
             name: editing.name,
-            groupName: editing.groupName ?? '',
+            groupId: editing.groupId ?? null,
             datasourceCode: editing.datasourceCode,
             checkSql: editing.checkSql,
             expectKind: editing.expectKind,
@@ -146,7 +159,7 @@ export function CheckItemFormModal({
         : {
             code: '',
             name: '',
-            groupName: '',
+            groupId: null,
             datasourceCode: datasources[0]?.code ?? '',
             checkSql: '',
             expectKind: 0,
@@ -241,16 +254,17 @@ export function CheckItemFormModal({
           <Row gutter={12}>
             <Col span={12}>
               <Form.Item
-                name="groupName"
+                name="groupId"
                 label="分组"
-                extra="列表会按分组分 tab；留空归入未分组，也可以直接输入新分组。"
+                extra="从树形分组里选；留空归入未分组。要新建分组去「分组」页。"
               >
-                <AutoComplete
+                <TreeSelect
                   allowClear
-                  maxLength={50}
-                  options={groups.map((group) => ({ value: group }))}
-                  placeholder="如 订单域"
-                  filterOption={(input, option) => String(option?.value ?? '').toLowerCase().includes(input.toLowerCase())}
+                  showSearch
+                  treeDefaultExpandAll
+                  treeNodeFilterProp="title"
+                  treeData={toGroupTreeData(groupTree)}
+                  placeholder="未分组"
                 />
               </Form.Item>
             </Col>

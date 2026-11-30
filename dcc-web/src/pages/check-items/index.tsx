@@ -1,11 +1,12 @@
 /**
  * # 检查项
  *
+ * 左侧是树形分组：选中父组按整棵子树筛，选中「未分组」只看没有 groupId 的项。
  * 状态不在检查项表里：列表按 `itemId` 关联 `check-state` 展示当前状态。
  * 四个动作：试跑（不落库）、立即执行、静默、编辑。
  */
 
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   Alert,
   App,
@@ -13,26 +14,28 @@ import {
   Card,
   DatePicker,
   Descriptions,
+  Empty,
   Form,
   Input,
-  Modal,
-  Popconfirm,
   Space,
   Switch,
+  Dropdown,
   Table,
-  Tabs,
   Tag,
-  Tooltip,
+  Tree,
   Typography,
 } from 'antd';
+import type { DataNode } from 'antd/es/tree';
 import dayjs, { type Dayjs } from 'dayjs';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { checkGroupApi } from '../../api/check-group';
 import { checkItemApi } from '../../api/check-item';
+import type { QueryParams } from '../../api/client';
 import { checkStateApi } from '../../api/check-state';
 import { datasourceApi } from '../../api/datasource';
 import type {
-  CheckSeverity,
-  ExpectKind,
+  DccCheckGroupTreeVo,
   DccCheckItemVo,
   DccCheckStateVo,
   DccCheckTestVo,
@@ -42,21 +45,45 @@ import type {
 import { JsonView } from '../../components/JsonView';
 import { StatusTag } from '../../components/StatusTag';
 import {
-  EXPECT_KIND_LABEL,
   SEVERITY_COLOR,
   SEVERITY_LABEL,
   formatDurationMs,
   formatMs,
 } from '../../dic';
 import { usePaged } from '../../hooks/usePaged';
+import { Modal } from '../../lib/federated-overlay';
 import { CheckItemFormModal, toCheckItemInput, type CheckItemFormValues } from './CheckItemForm';
 
+const UNGROUPED = '__ungrouped';
+
+/** 把分组树拍平成 id -> 名称路径，列表里展示完整路径 */
+function pathMap(list: DccCheckGroupTreeVo[], prefix: string[] = []): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  for (const node of list) {
+    const path = [...prefix, node.name];
+    map.set(node.id, path);
+    for (const [id, childPath] of pathMap(node.children, path)) map.set(id, childPath);
+  }
+  return map;
+}
+
 export default function CheckItemPage() {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
+  const [keywordInput, setKeywordInput] = useState('');
   const [keyword, setKeyword] = useState('');
-  const [groupName, setGroupName] = useState('');
-  const [groups, setGroups] = useState<string[]>([]);
-  const page = usePaged<DccCheckItemVo>(checkItemApi.page, {}, 10);
+  const [groupTree, setGroupTree] = useState<DccCheckGroupTreeVo[]>([]);
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  const fetchPage = useCallback(
+    (params: QueryParams) =>
+      checkItemApi.pageByGroup({
+        treeCode: selectedGroup ?? undefined,
+        keyword: keyword || undefined,
+        pageNum: Number(params._page ?? 1),
+        pageSize: Number(params._size ?? 10),
+      }),
+    [selectedGroup, keyword],
+  );
+  const page = usePaged<DccCheckItemVo>(fetchPage, {}, 10);
   const [states, setStates] = useState<Record<string, DccCheckStateVo>>({});
   const [datasources, setDatasources] = useState<DccDatasourceVo[]>([]);
   const [scanConfig, setScanConfig] = useState<DccScanConfigVo | null>(null);
@@ -74,10 +101,10 @@ export default function CheckItemPage() {
 
   const loadGroups = useCallback(async () => {
     try {
-      setGroups(await checkItemApi.groups());
+      setGroupTree(await checkGroupApi.tree());
     } catch {
       // 分组只是导航辅助，接口失败时退回「全部」即可
-      setGroups([]);
+      setGroupTree([]);
     }
   }, []);
 
@@ -103,7 +130,60 @@ export default function CheckItemPage() {
       .scanConfig()
       .then(setScanConfig)
       .catch(() => setScanConfig(null));
-  }, [loadStates]);
+  }, [loadStates, loadGroups]);
+
+  // 选中分组或提交关键字后重新分页；fetchPage 闭包已经拿到最新条件
+  useEffect(() => {
+    page.search({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedGroup, keyword]);
+
+  const groupPaths = useMemo(() => pathMap(groupTree), [groupTree]);
+  const groupNameByCode = useMemo(() => {
+    const map = new Map<string, string>();
+    const walk = (list: DccCheckGroupTreeVo[]) => {
+      for (const node of list) {
+        map.set(node.treeCode, node.name);
+        walk(node.children);
+      }
+    };
+    walk(groupTree);
+    return map;
+  }, [groupTree]);
+
+  const treeData = useMemo<DataNode[]>(() => {
+    const build = (list: DccCheckGroupTreeVo[]): DataNode[] =>
+      list.map((node) => ({
+        key: node.treeCode,
+        title: (
+          <span className="dcc-tree-title">
+            <span>{node.name}</span>
+            <Tag bordered={false}>{node.totalItemCount}</Tag>
+          </span>
+        ),
+        children: build(node.children),
+      }));
+    return [
+      {
+        key: '',
+        title: <span className="dcc-tree-title"><span>全部检查项</span></span>,
+        children: [
+          {
+            key: UNGROUPED,
+            title: <span className="dcc-tree-title"><span>未分组</span></span>,
+          },
+          ...build(groupTree),
+        ],
+      },
+    ];
+  }, [groupTree]);
+
+  const selectedLabel =
+    selectedGroup === UNGROUPED
+      ? '未分组'
+      : selectedGroup
+        ? groupNameByCode.get(selectedGroup) ?? '分组'
+        : '全部检查项';
 
   const openCreate = () => {
     setEditing(null);
@@ -212,119 +292,172 @@ export default function CheckItemPage() {
   };
 
   const stateOf = (id: string) => states[id];
+  const groupPathOf = (record: DccCheckItemVo) =>
+    record.groupId ? groupPaths.get(record.groupId)?.join(' / ') ?? '—' : '未分组';
+
+  const confirmRemove = (record: DccCheckItemVo) => {
+    modal.confirm({
+      title: `删除检查项 ${record.name}？`,
+      content: '删除后停止上报，已有报警窗口到期自动销警。',
+      okText: '删除',
+      okButtonProps: { danger: true },
+      onOk: () => remove(record),
+    });
+  };
+
+  const moreMenu = (record: DccCheckItemVo) => ({
+    items: [
+      { key: 'test', label: '试跑（不落库）' },
+      { key: 'silence', label: '静默' },
+      { key: 'edit', label: '编辑' },
+      { type: 'divider' as const },
+      { key: 'delete', label: '删除', danger: true },
+    ],
+    onClick: ({ key }: { key: string }) => {
+      if (key === 'test') void openTest(record);
+      else if (key === 'silence') openSilence(record);
+      else if (key === 'edit') openEdit(record);
+      else if (key === 'delete') confirmRemove(record);
+    },
+  });
 
   return (
-    <Card className="dcc-card">
-      {page.error && <Alert type="error" showIcon message={page.error.message} style={{ marginBottom: 12 }} />}
-      <div className="dcc-toolbar" style={{ marginBottom: 12 }}>
-        <Space wrap>
-          <Input.Search
-            allowClear
-            placeholder="按编码 / 名称搜索"
-            style={{ width: 220 }}
-            value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-            onSearch={(value) => page.search({ _keyword: value.trim() || undefined, groupName: groupName || undefined })}
-          />
-          <Button icon={<ReloadOutlined />} onClick={() => { page.reload(); void loadStates(); }}>刷新</Button>
-        </Space>
-        <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增检查项</Button>
-      </div>
-
-      {groups.length > 0 && (
-        <Tabs
-          activeKey={groupName}
-          onChange={(key) => {
-            setGroupName(key);
-            page.search({ _keyword: keyword.trim() || undefined, groupName: key || undefined });
+    <div className="dcc-split">
+      <Card className="dcc-card dcc-group-panel" title="分组树" size="small">
+        <Tree
+          blockNode
+          showLine
+          defaultExpandAll
+          treeData={treeData}
+          selectedKeys={[selectedGroup ?? '']}
+          onSelect={(keys) => {
+            if (!keys.length) return;
+            setSelectedGroup(keys[0] === '' ? null : String(keys[0]));
           }}
-          items={[
-            { key: '', label: '全部' },
-            ...groups.map((group) => ({ key: group, label: group })),
-          ]}
         />
-      )}
+        <div className="dcc-group-panel-footer">
+          <Link to="/check-groups">
+            <Button type="link" size="small" icon={<ApartmentOutlined />}>
+              管理分组
+            </Button>
+          </Link>
+        </div>
+      </Card>
 
-      <Table<DccCheckItemVo>
-        rowKey="id"
-        loading={page.loading}
-        dataSource={page.data.list}
-        scroll={{ x: 1420 }}
-        pagination={{
-          current: page.pageNum,
-          pageSize: page.pageSize,
-          total: page.data.total,
-          showSizeChanger: true,
-          showTotal: (total) => `共 ${total} 条`,
-          onChange: (pageNum, pageSize) => {
-            page.setPageNum(pageNum);
-            page.setPageSize(pageSize);
-          },
-        }}
-        columns={[
-          { title: '编码', dataIndex: 'code', width: 150, fixed: 'left', render: (value: string) => <Typography.Text className="dcc-mono" copyable>{value}</Typography.Text> },
-          { title: '名称', dataIndex: 'name', width: 180, render: (value: string) => <Typography.Text ellipsis={{ tooltip: value }}>{value}</Typography.Text> },
-          { title: '数据源', dataIndex: 'datasourceCode', width: 150, render: (value: string) => <Typography.Text className="dcc-mono">{value}</Typography.Text> },
-          { title: '判据', dataIndex: 'expectKind', width: 110, render: (kind: ExpectKind) => EXPECT_KIND_LABEL[kind] },
-          { title: '严重程度', dataIndex: 'severity', width: 100, render: (value: CheckSeverity) => <Tag color={SEVERITY_COLOR[value]}>{SEVERITY_LABEL[value]}</Tag> },
-          {
-            title: '当前状态',
-            width: 150,
-            render: (_, record) => {
-              const state = stateOf(record.id);
-              if (!record.enabled) return <Tag>已停用</Tag>;
-              if (!state) return <Tag color="default">未执行</Tag>;
-              return (
-                <Space direction="vertical" size={0}>
-                  <StatusTag status={state.status} />
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    连续 {state.breachCount} 次 · 上次 {formatMs(state.lastRunMs)}
+      <Card className="dcc-card">
+        {page.error && <Alert type="error" showIcon message={page.error.message} style={{ marginBottom: 12 }} />}
+        <div className="dcc-toolbar" style={{ marginBottom: 12 }}>
+          <Space wrap>
+            <Typography.Text strong>{selectedLabel}</Typography.Text>
+            <Input.Search
+              allowClear
+              placeholder="按编码 / 名称搜索"
+              style={{ width: 240 }}
+              value={keywordInput}
+              onChange={(event) => setKeywordInput(event.target.value)}
+              onSearch={(value) => setKeyword(value.trim())}
+            />
+            <Button
+              icon={<ReloadOutlined />}
+              onClick={() => {
+                page.reload();
+                void loadStates();
+                void loadGroups();
+              }}
+            >
+              刷新
+            </Button>
+          </Space>
+          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            新增检查项
+          </Button>
+        </div>
+
+        <Table<DccCheckItemVo>
+          rowKey="id"
+          loading={page.loading}
+          dataSource={page.data.list}
+          tableLayout="fixed"
+          pagination={{
+            current: page.pageNum,
+            pageSize: page.pageSize,
+            total: page.data.total,
+            showSizeChanger: true,
+            showTotal: (total) => `共 ${total} 条`,
+            onChange: (pageNum, pageSize) => {
+              page.setPageNum(pageNum);
+              page.setPageSize(pageSize);
+            },
+          }}
+          columns={[
+            {
+              title: '名称 / 编码',
+              width: 170,
+              render: (_, record) => (
+                <Space direction="vertical" size={0} style={{ maxWidth: 155 }}>
+                  <Typography.Text strong ellipsis={{ tooltip: record.name }}>{record.name}</Typography.Text>
+                  <Typography.Text type="secondary" className="dcc-mono" copyable={{ text: record.code }} style={{ fontSize: 12 }}>
+                    {record.code}
                   </Typography.Text>
                 </Space>
-              );
+              ),
             },
-          },
-          { title: '周期', dataIndex: 'intervalMs', width: 100, render: (value: string) => formatDurationMs(value) },
-          {
-            title: '下次执行',
-            width: 170,
-            render: (_, record) => (record.enabled ? formatMs(stateOf(record.id)?.nextCheckMs) : '—'),
-          },
-          {
-            title: '启用',
-            dataIndex: 'enabled',
-            width: 70,
-            render: (enabled: boolean, record) => (
-              <Switch checked={enabled} loading={busyId === record.id} onChange={(next) => void toggleEnabled(record, next)} />
-            ),
-          },
-          {
-            title: '操作',
-            width: 290,
-            fixed: 'right',
-            render: (_, record) => (
-              <Space size={4} wrap>
-                <Tooltip title="用已保存配置跑一次，不落库、不报警">
-                  <Button size="small" onClick={() => void openTest(record)}>试跑</Button>
-                </Tooltip>
-                <Button size="small" loading={busyId === record.id} onClick={() => void runNow(record)}>执行</Button>
-                <Button size="small" onClick={() => openSilence(record)}>静默</Button>
-                <Button size="small" onClick={() => openEdit(record)}>编辑</Button>
-                <Popconfirm title={`删除检查项 ${record.name}？`} description="删除后停止上报，报警窗口到期自动销警" onConfirm={() => void remove(record)}>
-                  <Button size="small" danger>删除</Button>
-                </Popconfirm>
-              </Space>
-            ),
-          },
-        ]}
-        locale={{ emptyText: '还没有检查项；先建一条只读 SQL 试试' }}
-      />
+            {
+              title: '分组路径',
+              width: 110,
+              render: (_, record) => <Typography.Text ellipsis={{ tooltip: groupPathOf(record) }}>{groupPathOf(record)}</Typography.Text>,
+            },
+            {
+              title: '当前状态',
+              width: 138,
+              render: (_, record) => {
+                const state = stateOf(record.id);
+                if (!record.enabled) return <Tag>已停用</Tag>;
+                if (!state) return <Tag color="default">未执行</Tag>;
+                return (
+                  <Space direction="vertical" size={2} style={{ maxWidth: 125 }}>
+                    <Space size={6} wrap>
+                      <StatusTag status={state.status} />
+                      <Tag color={SEVERITY_COLOR[record.severity]} bordered={false}>{SEVERITY_LABEL[record.severity]}</Tag>
+                    </Space>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis={{ tooltip: `${record.datasourceCode} · ${formatDurationMs(record.intervalMs)} · 下次 ${formatMs(state.nextCheckMs)}` }}>
+                      {record.datasourceCode} · {formatDurationMs(record.intervalMs)} · 连续 {state.breachCount} 次
+                    </Typography.Text>
+                  </Space>
+                );
+              },
+            },
+            {
+              title: '启用',
+              dataIndex: 'enabled',
+              width: 60,
+              onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
+              render: (enabled: boolean, record) => (
+                <Switch checked={enabled} loading={busyId === record.id} onChange={(next) => void toggleEnabled(record, next)} />
+              ),
+            },
+            {
+              title: '操作',
+              width: 112,
+              render: (_, record) => (
+                <Space size={4}>
+                  <Button size="small" loading={busyId === record.id} onClick={() => void runNow(record)}>执行</Button>
+                  <Dropdown menu={moreMenu(record)} trigger={['click']}>
+                    <Button size="small">更多</Button>
+                  </Dropdown>
+                </Space>
+              ),
+            },
+          ]}
+          locale={{ emptyText: <Empty description={selectedGroup ? '这个分组下还没有检查项' : '还没有检查项；先建一条只读 SQL 试试'} /> }}
+        />
+      </Card>
 
       <CheckItemFormModal
         open={formOpen}
         editing={editing}
         datasources={datasources}
-        groups={groups}
+        groupTree={groupTree}
         tickMs={Number(scanConfig?.tickMs ?? 30000) || 30000}
         submitting={submitting}
         onCancel={() => setFormOpen(false)}
@@ -373,6 +506,6 @@ export default function CheckItemPage() {
           </Form.Item>
         </Form>
       </Modal>
-    </Card>
+    </div>
   );
 }

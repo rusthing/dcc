@@ -2,6 +2,7 @@
 
 pub mod prelude;
 
+pub mod dcc_check_group;
 pub mod dcc_check_item;
 pub mod dcc_check_run;
 pub mod dcc_check_state;
