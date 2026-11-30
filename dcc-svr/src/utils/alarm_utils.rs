@@ -3,8 +3,10 @@
 //! 检查中心不自己发通知：报警中心（alarm-svr）负责合并、级别、模板渲染，消息
 //! 中心负责投递。这里只做两件事：
 //!
-//! 1. **启动登记**：事件来源、两条模板（数据不符合预期 / 执行失败）按严重程度
-//!    分成 4+1 条策略登记到报警中心，只补不改（模板与窗口是运营数据）；
+//! 1. **启动登记**：事件来源 + 两条策略（数据不符合预期 / 执行失败），只补不改
+//!    （模板与窗口是运营数据）。数据不符合预期只登记 **一条** 策略：四档严重
+//!    程度不是四个事件，而是同一事件按级别路由——策略的级别与队列都留空，改由
+//!    级别规则把每个级别接到对应队列，触发时再按检查项严重程度把级别带上去；
 //! 2. **每轮上报**：异常持续期间，每轮用最新的扫描时刻重报一次——合并窗口内
 //!    合并成一条报警，这是「续命」；数据恢复后不再上报，窗口到期由报警中心的
 //!    恢复任务自动销警。**恢复没有独立接口，也不需要**。
@@ -18,9 +20,9 @@ use crate::dic::{CheckSeverity, CheckStatus};
 use crate::mo::dcc_check_item::Model as ItemModel;
 use crate::utils::expect_utils::describe_expectation;
 use alarm_api::dto::{
-    AlarmAlertLevelQueryDto, AlarmEventPolicyAddDto, AlarmEventPolicyQueryDto,
-    AlarmEventSourceAddDto, AlarmEventSourceQueryDto, AlarmEventTriggerDto,
-    AlarmMessageQueueQueryDto,
+    AlarmAlertLevelQueryDto, AlarmEventPolicyAddDto, AlarmEventPolicyAddWithRulesDto,
+    AlarmEventPolicyQueryDto, AlarmEventSourceAddDto, AlarmEventSourceQueryDto,
+    AlarmEventTriggerDto, AlarmMessageQueueQueryDto, AlarmPolicyLevelRuleOverrideDto,
 };
 use alarm_api_client::{
     AlarmAlertLevelApiClient, AlarmEventPolicyApiClient, AlarmEventSourceApiClient,
@@ -29,13 +31,23 @@ use alarm_api_client::{
 use robotech::api::{RO_CODE_WARNING_DUPLICATE_KEY, U64};
 use robotech::cst::user_id_cst::SYS_OPERATOR_USER_ID;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use tracing::{info, warn};
 use wheel_rs::time_utils::now_ms;
 
-/// 数据不符合预期的事件编码前缀；后缀是严重程度
-pub const BREACH_EVENT_CODE_PREFIX: &str = "dcc.check.breach";
+/// 数据不符合预期的事件编码
+///
+/// 只有这一个：严重程度不再拼进事件编码，改由上报时 `alert_level_id` 带上，
+/// 队列由该策略下的级别规则逐级路由。
+pub const BREACH_EVENT_CODE: &str = "dcc.check.breach";
 /// 检查项执行失败的事件编码
 pub const ERROR_EVENT_CODE: &str = "dcc.check.error";
+
+/// 严重程度 → 报警级别 ID
+///
+/// `setup` 时按共享级别解析一次并存下来：`send` 在扫描轮次里是热路径，不能每
+/// 次都去报警中心查级别。级别是迁移脚本种好的静态配置，进程生命周期内不会变。
+static LEVEL_IDS: OnceLock<HashMap<CheckSeverity, u64>> = OnceLock::new();
 
 /// # 数据检查的报警工具
 pub struct DccAlarmUtils;
@@ -43,7 +55,7 @@ pub struct DccAlarmUtils;
 impl DccAlarmUtils {
     /// # 启动时把事件来源与策略登记到报警中心
     ///
-    /// 必须在 web 启动之前完成：策略缺一条，对应严重程度的报警就会被报警中心
+    /// 必须在 web 启动之前完成：策略没登记，对应事件的报警就会被报警中心
     /// 以「未注册」拒收，且只有日志里能看出来。
     pub async fn setup(config: &DccAlarmConfig) -> anyhow::Result<()> {
         let client =
@@ -51,6 +63,12 @@ impl DccAlarmUtils {
 
         let event_source_id = register_event_source(&client.event_source, config).await?;
 
+        // 数据不符合预期：一条事件策略 + 四条级别规则。四档严重程度共用同一套
+        // 模板、同一个合并窗口，区别只在级别（进而决定队列），没有必要拆成四个
+        // 事件编码——那样运营要在报警中心维护四份一模一样的配置。
+        let mut level_ids = HashMap::with_capacity(CheckSeverity::ALL.len());
+        let mut level_rules = Vec::with_capacity(CheckSeverity::ALL.len());
+        let mut level_group_id = None;
         for severity in CheckSeverity::ALL {
             let level = query_alert_level(&client.alert_level, severity.alarm_level_code())
                 .await?
@@ -60,31 +78,49 @@ impl DccAlarmUtils {
                         severity.alarm_level_code()
                     )
                 })?;
+            match level_group_id {
+                None => level_group_id = Some(level.alert_level_group_id.0),
+                Some(group_id) if group_id == level.alert_level_group_id.0 => {}
+                Some(group_id) => anyhow::bail!(
+                    "四档严重程度映射到了不同的报警级别分组（{group_id} / {}），级别规则无法覆盖",
+                    level.alert_level_group_id.0
+                ),
+            }
             let queue_code = format!("msg.publish.alarm.{}", level.value);
             let queue_id = query_message_queue(&client.message_queue, &queue_code)
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("报警中心缺少消息队列 `{queue_code}`"))?;
 
-            register_event_policy(
-                &client.event_policy,
-                PolicySpec {
-                    event_code: breach_event_code(severity),
-                    name: format!("数据检查异常-{}", severity.name_cn()),
-                    title_template: "数据检查异常：{{checkName}}".to_string(),
-                    content_template: BREACH_CONTENT_TEMPLATE.to_string(),
-                    remark: Some(format!(
-                        "数据检查中心：检查项连续发现数据不符合预期，级别随检查项严重程度定为「{}」",
-                        severity.name_cn()
-                    )),
-                },
-                config,
-                event_source_id,
-                level.alert_level_group_id.0,
-                level.id.0,
-                queue_id,
-            )
-            .await?;
+            level_ids.insert(severity, level.id.0);
+            level_rules.push(AlarmPolicyLevelRuleOverrideDto {
+                level_id: level.id.0,
+                message_queue_id: queue_id,
+            });
         }
+        let level_group_id =
+            level_group_id.ok_or_else(|| anyhow::anyhow!("四档严重程度一个级别都没解析出来"))?;
+
+        register_event_policy_with_rules(
+            &client.event_policy,
+            PolicySpec {
+                event_code: BREACH_EVENT_CODE.to_string(),
+                name: "数据检查异常".to_string(),
+                title_template: "数据检查异常：{{checkName}}".to_string(),
+                content_template: BREACH_CONTENT_TEMPLATE.to_string(),
+                remark: Some(
+                    "数据检查中心：同一事件按检查项严重程度分四档级别，队列按级别规则路由"
+                        .to_string(),
+                ),
+            },
+            config,
+            event_source_id,
+            level_group_id,
+            level_rules,
+        )
+        .await?;
+
+        // 存起来给 send 用；重复 setup（测试里重入）时保留第一次的结果即可
+        let _ = LEVEL_IDS.set(level_ids);
 
         // 执行失败单独一条：级别固定「严重」，文案说明是巡检自身失效
         let severe = query_alert_level(&client.alert_level, CheckSeverity::Severe.alarm_level_code())
@@ -115,7 +151,7 @@ impl DccAlarmUtils {
         .await?;
 
         info!(
-            "数据检查的报警事件已登记: source={}, 4 档异常 + 1 条执行失败",
+            "数据检查的报警事件已登记: source={}, 1 条异常事件（4 档级别规则）+ 1 条执行失败",
             config.event_source_code
         );
         Ok(())
@@ -144,9 +180,24 @@ impl DccAlarmUtils {
             return Ok(());
         };
         let severity = CheckSeverity::from_i16(item.severity).unwrap_or_default();
-        let event_code = match status {
-            CheckStatus::Breached => breach_event_code(severity),
-            CheckStatus::Error => ERROR_EVENT_CODE.to_string(),
+        let (event_code, alert_level_id) = match status {
+            CheckStatus::Breached => {
+                // 级别随检查项严重程度走：策略本身不固定级别，队列由级别规则决定
+                let Some(level_id) = LEVEL_IDS
+                    .get()
+                    .and_then(|ids| ids.get(&severity))
+                    .copied()
+                else {
+                    warn!(
+                        item = item.code.as_str(),
+                        "报警级别缓存缺失（setup 未成功？），跳过本轮异常上报"
+                    );
+                    return Ok(());
+                };
+                (BREACH_EVENT_CODE.to_string(), Some(level_id))
+            }
+            // 执行失败的策略固定「严重」级别，不需要覆盖
+            CheckStatus::Error => (ERROR_EVENT_CODE.to_string(), None),
             CheckStatus::Normal => return Ok(()),
         };
         let now = now_ms();
@@ -161,7 +212,7 @@ impl DccAlarmUtils {
             annotations: HashMap::new(),
             title: None,
             content: None,
-            alert_level_id: None,
+            alert_level_id,
             notify: Some(true),
             silent: Some(silenced),
             ..Default::default()
@@ -244,11 +295,6 @@ fn truncate(raw: &str, max_chars: usize) -> String {
     let mut out: String = raw.chars().take(max_chars).collect();
     out.push('…');
     out
-}
-
-/// 数据不符合预期的事件编码
-pub fn breach_event_code(severity: CheckSeverity) -> String {
-    format!("{BREACH_EVENT_CODE_PREFIX}.{}", severity.code())
 }
 
 /// # 登记事件来源（存在即复用）
@@ -373,6 +419,66 @@ async fn register_event_policy(
     };
 
     match api_client.add(&add_dto).await {
+        Ok(ro) if ro.is_ok() => Ok(()),
+        Ok(ro) if ro.is_warn_code(RO_CODE_WARNING_DUPLICATE_KEY) => {
+            warn!("事件策略 {} 并发登记撞唯一键，按已存在处理", spec.event_code);
+            Ok(())
+        }
+        Ok(ro) => anyhow::bail!("事件策略 {} 登记失败: {ro:?}", spec.event_code),
+        Err(e) => anyhow::bail!("事件策略 {} 登记失败: {e:?}", spec.event_code),
+    }
+}
+
+/// # 登记一条「级别规则路由」事件策略（已存在则跳过）
+///
+/// 与 [`register_event_policy`] 的差别只在级别配置方式：这里策略的级别与队列
+/// 都留空，级别由上报方给、队列由 `level_rules` 逐级决定。策略与规则必须一次
+/// 提交——报警中心要求规则恰好覆盖分组下的全部级别，分两步写会在这中间被
+/// 校验拦下（「级别与队列都为空时必须至少有一条级别规则」）。
+async fn register_event_policy_with_rules(
+    api_client: &AlarmEventPolicyApiClient,
+    spec: PolicySpec,
+    config: &DccAlarmConfig,
+    event_source_id: u64,
+    level_group_id: u64,
+    level_rules: Vec<AlarmPolicyLevelRuleOverrideDto>,
+) -> anyhow::Result<()> {
+    if find_policy(api_client, &spec.event_code, &spec.name)
+        .await?
+        .is_some()
+    {
+        info!("事件策略已登记，跳过: {}", spec.event_code);
+        return Ok(());
+    }
+
+    let add_dto = AlarmEventPolicyAddDto {
+        event_code: Some(spec.event_code.clone()),
+        name: Some(spec.name.clone()),
+        finger_print_labels: Some(Some("checkCode".to_string())),
+        title_template: Some(Some(spec.title_template)),
+        content_template: Some(Some(spec.content_template)),
+        event_source_id: Some(U64(event_source_id)),
+        level_group_id: Some(U64(level_group_id)),
+        // 级别与队列都留空 = 级别规则路由
+        alert_level_id: Some(None),
+        message_queue_id: Some(None),
+        repeat_interval_ms: Some(Some(U64(config.repeat_interval_ms))),
+        merge_window_ms: Some(Some(U64(config.merge_window_ms))),
+        debounce_count: Some(Some(U64(0))),
+        debounce_window_ms: Some(None),
+        // 恢复靠窗口到期，必须开启自动恢复
+        auto_recover: Some(true),
+        remark: Some(spec.remark.clone()),
+        enabled: Some(true),
+        _current_user_id: U64(SYS_OPERATOR_USER_ID),
+        ..Default::default()
+    };
+    let with_rules = AlarmEventPolicyAddWithRulesDto {
+        policy: add_dto,
+        level_rules,
+    };
+
+    match api_client.add_with_rules(&with_rules).await {
         Ok(ro) if ro.is_ok() => Ok(()),
         Ok(ro) if ro.is_warn_code(RO_CODE_WARNING_DUPLICATE_KEY) => {
             warn!("事件策略 {} 并发登记撞唯一键，按已存在处理", spec.event_code);
