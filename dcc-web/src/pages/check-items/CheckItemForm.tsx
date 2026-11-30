@@ -37,7 +37,7 @@ export interface CheckItemFormValues {
   code: string;
   name: string;
   groupId?: string | null;
-  datasourceCode: string;
+  datasourceId: string;
   checkSql: string;
   expectKind: number;
   expectJson?: string;
@@ -55,7 +55,7 @@ type TabKey = 'basic' | 'rule' | 'schedule' | 'notify';
 const TAB_OF_FIELD: Record<string, TabKey> = {
   code: 'basic',
   name: 'basic',
-  datasourceCode: 'basic',
+  datasourceId: 'basic',
   groupId: 'basic',
   remark: 'basic',
   expectKind: 'rule',
@@ -85,7 +85,7 @@ export function toCheckItemInput(
     // 0 是后端约定的「显式未分组」：修改时 JSON null 会被当成字段没提交，
     // 无法把已有分组清掉。新增传 0 与传 null 等价。
     groupId: values.groupId || '0',
-    datasourceCode: values.datasourceCode.trim(),
+    datasourceId: values.datasourceId.trim(),
     checkSql: values.checkSql.trim(),
     expectKind: values.expectKind as DccCheckItemInput['expectKind'],
     expectJson: values.expectJson?.trim() || null,
@@ -126,13 +126,15 @@ export function CheckItemFormModal({
   const [activeTab, setActiveTab] = useState<TabKey>('basic');
   const tickSec = Math.max(1, Math.round(tickMs / 1000));
 
-  const datasourceCode = Form.useWatch('datasourceCode', form);
+  const datasourceId = Form.useWatch('datasourceId', form);
   const expectKind = Form.useWatch('expectKind', form) as ExpectKind | undefined;
   const severity = Form.useWatch('severity', form) as number | undefined;
 
   const datasourceOptions = datasources.map((datasource) => ({
-    value: datasource.code,
-    label: `${datasource.name}（${datasource.code}）`,
+    value: datasource.id,
+    label: datasource.enabled ? datasource.name : `${datasource.name}（已停用）`,
+    // 编辑中的检查项即使引用了已停用数据源也要能正常显示；新选只能选启用项
+    disabled: !datasource.enabled && datasource.id !== editing?.datasourceId,
   }));
 
   // 不用 afterOpenChange：弹窗动画被节流时它会迟迟不触发，表单就带着空值显示。
@@ -146,7 +148,7 @@ export function CheckItemFormModal({
             code: editing.code,
             name: editing.name,
             groupId: editing.groupId ?? null,
-            datasourceCode: editing.datasourceCode,
+            datasourceId: editing.datasourceId,
             checkSql: editing.checkSql,
             expectKind: editing.expectKind,
             expectJson: editing.expectJson ?? '',
@@ -160,7 +162,7 @@ export function CheckItemFormModal({
             code: '',
             name: '',
             groupId: null,
-            datasourceCode: datasources[0]?.code ?? '',
+            datasourceId: datasources[0]?.id ?? '',
             checkSql: '',
             expectKind: 0,
             expectJson: '',
@@ -269,7 +271,7 @@ export function CheckItemFormModal({
               </Form.Item>
             </Col>
           </Row>
-          <Form.Item name="datasourceCode" label="数据源" rules={[{ required: true, message: '先建数据源' }]}>
+          <Form.Item name="datasourceId" label="数据源" rules={[{ required: true, message: '先建数据源' }]}>
             <Select showSearch options={datasourceOptions} placeholder="选择只读数据源" />
           </Form.Item>
 
@@ -305,7 +307,7 @@ export function CheckItemFormModal({
           {mode === 'builder' ? (
             <SqlCheckBuilder
               datasources={datasources}
-              datasourceCode={datasourceCode ?? ''}
+              datasourceId={datasourceId ?? ''}
               expectKind={expectKind ?? 0}
               onChange={({ checkSql, expectJson }) => {
                 form.setFieldsValue({ checkSql, expectJson });

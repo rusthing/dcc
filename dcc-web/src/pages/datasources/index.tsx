@@ -1,8 +1,8 @@
 /**
  * # 数据源
  *
- * 连接串加密落库、接口不回显；所以列表只有编码/名称/类型，试连是唯一能验证
- * 「改完还能不能连上」的入口。
+ * 连接信息按图形字段保存，连接串与密码加密落库、接口不回显；地址列展示
+ * 主机/端口/库名，试连是验证「改完还能不能连上」的入口。启停直接在状态列切换。
  */
 
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -13,6 +13,15 @@ import type { DatasourceKind, DccDatasourceVo } from '../../api/types';
 import { DATASOURCE_KIND_LABEL } from '../../dic';
 import { usePaged } from '../../hooks/usePaged';
 import { DatasourceFormModal, toDatasourceInput, type DatasourceFormValues } from './DatasourceForm';
+
+/** 地址列：SQLite 显示文件路径，其余显示 host:port/database */
+function addressOf(record: DccDatasourceVo): string {
+  if (record.kind === 3) return record.databaseName || '未填写文件';
+  if (!record.host) return '旧版连接串';
+  const port = record.port ? `:${record.port}` : '';
+  const database = record.databaseName ? `/${record.databaseName}` : '';
+  return `${record.host}${port}${database}`;
+}
 
 export default function DatasourcePage() {
   const { message } = App.useApp();
@@ -96,7 +105,7 @@ export default function DatasourcePage() {
         <Space>
           <Input.Search
             allowClear
-            placeholder="按编码 / 名称搜索"
+            placeholder="按名称搜索"
             style={{ width: 240 }}
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
@@ -123,9 +132,20 @@ export default function DatasourcePage() {
           },
         }}
         columns={[
-          { title: '编码', dataIndex: 'code', width: 160, render: (value: string) => <Typography.Text className="dcc-mono" copyable>{value}</Typography.Text> },
           { title: '名称', dataIndex: 'name' },
-          { title: '类型', dataIndex: 'kind', width: 120, render: (kind: DatasourceKind) => <Tag>{DATASOURCE_KIND_LABEL[kind]}</Tag> },
+          { title: '类型', dataIndex: 'kind', width: 110, render: (kind: DatasourceKind) => <Tag>{DATASOURCE_KIND_LABEL[kind]}</Tag> },
+          {
+            title: '地址',
+            width: 220,
+            render: (_, record) => {
+              const address = addressOf(record);
+              return (
+                <Typography.Text className="dcc-mono" ellipsis={{ tooltip: address }} style={{ fontSize: 12 }}>
+                  {address}
+                </Typography.Text>
+              );
+            },
+          },
           { title: '连接池', dataIndex: 'maxConns', width: 90 },
           {
             title: '状态',
@@ -154,7 +174,7 @@ export default function DatasourcePage() {
             ),
           },
         ]}
-        locale={{ emptyText: '还没有数据源；先加一个只读账号的连接串' }}
+        locale={{ emptyText: '还没有数据源；先加一个只读账号的连接' }}
       />
 
       <DatasourceFormModal

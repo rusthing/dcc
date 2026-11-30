@@ -12,8 +12,8 @@ pub struct DccCheckItemVo {
     pub name: String,
     /// 所属分组ID（空表示未分组）
     pub group_id: Option<u64>,
-    /// 数据源编码
-    pub datasource_code: String,
+    /// 数据源ID
+    pub datasource_id: u64,
     /// 检查 SQL
     pub check_sql: String,
     /// 判据类型

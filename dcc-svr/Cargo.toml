@@ -39,6 +39,8 @@ humantime = { workspace = true }
 redis = { workspace = true }
 aes-gcm = { workspace = true }
 base64 = { workspace = true }
+url = { workspace = true }
+percent-encoding = { workspace = true }
 
 wheel-rs = { workspace = true }
 idworker = { workspace = true, features = ["utils"] }

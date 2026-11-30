@@ -129,16 +129,16 @@ function whereClause(kind: DatasourceKind, conditions: Condition[]): string {
 
 export function SqlCheckBuilder({
   datasources,
-  datasourceCode,
+  datasourceId,
   expectKind,
   onChange,
 }: {
   datasources: DccDatasourceVo[];
-  datasourceCode: string;
+  datasourceId: string;
   expectKind: ExpectKind;
   onChange: (payload: { checkSql: string; expectJson: string }) => void;
 }) {
-  const datasource = datasources.find((item) => item.code === datasourceCode);
+  const datasource = datasources.find((item) => item.id === datasourceId);
   const kind: DatasourceKind = datasource?.kind ?? 0;
 
   const [tables, setTables] = useState<DccTableSchemaVo[]>([]);

@@ -15,9 +15,8 @@ pub struct DccCheckItemDto {
     pub name: String,
     /// 所属分组ID（空或 0 表示未分组；0 是界面清空分组时显式提交的哨兵值）
     pub group_id: Option<u64>,
-    /// 数据源编码（引用 `dcc_datasource.code`）
-    /// @len 1..=50
-    pub datasource_code: String,
+    /// 数据源ID（引用 `dcc_datasource.id`）
+    pub datasource_id: u64,
     /// 检查 SQL（只允许单条 SELECT / WITH）
     /// @len 1..=20000
     pub check_sql: String,

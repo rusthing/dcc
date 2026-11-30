@@ -3876,7 +3876,7 @@ PhysOpts=</a:ModelOptionsText>
 <a:Creator>张柏子</a:Creator>
 <a:ModificationDate>1795918430</a:ModificationDate>
 <a:Modifier>张柏子</a:Modifier>
-<a:Comment>数据源（连接串密文落库，主密钥在配置文件里）</a:Comment>
+<a:Comment>数据源（连接信息结构化，密码与连接串密文落库，主密钥在配置文件里）</a:Comment>
 <a:GlobalObjectID/>
 <c:Columns>
 <o:Column Id="o101">
@@ -3890,21 +3890,6 @@ PhysOpts=</a:ModelOptionsText>
 <a:Comment>主键（雪花ID）</a:Comment>
 <a:DataType>INT8(8)</a:DataType>
 <a:Length>8</a:Length>
-<a:Column.Mandatory>1</a:Column.Mandatory>
-<a:GlobalObjectID/>
-</o:Column>
-<o:Column Id="o102">
-<a:ObjectID>236F7158-6DFE-492D-90E3-4042276D9F75</a:ObjectID>
-<a:Name>编码</a:Name>
-<a:Code>code</a:Code>
-<a:CreationDate>1795918430</a:CreationDate>
-<a:Creator>张柏子</a:Creator>
-<a:ModificationDate>1795918430</a:ModificationDate>
-<a:Modifier>张柏子</a:Modifier>
-<a:Comment>数据源编码，检查项按它引用，全局唯一
-@len 1..=50</a:Comment>
-<a:DataType>VARCHAR(50)</a:DataType>
-<a:Length>50</a:Length>
 <a:Column.Mandatory>1</a:Column.Mandatory>
 <a:GlobalObjectID/>
 </o:Column>
@@ -3931,7 +3916,7 @@ PhysOpts=</a:ModelOptionsText>
 <a:Creator>张柏子</a:Creator>
 <a:ModificationDate>1795918430</a:ModificationDate>
 <a:Modifier>张柏子</a:Modifier>
-<a:Comment>类型：0=PostgreSQL，1=MySQL，2=MariaDB，3=SQLite，4=SQL Server
+<a:Comment>类型：0=PostgreSQL，1=MySQL，2=MariaDB，3=SQLite
 @enum DataSourceKind</a:Comment>
 <a:DataType>INT2(2)</a:DataType>
 <a:Length>2</a:Length>
@@ -3949,6 +3934,74 @@ PhysOpts=</a:ModelOptionsText>
 <a:Comment>连接串密文（AES-256-GCM，base64(nonce||ciphertext)），不回显</a:Comment>
 <a:DataType>TEXT</a:DataType>
 <a:Column.Mandatory>1</a:Column.Mandatory>
+<a:GlobalObjectID/>
+</o:Column>
+<o:Column Id="o300">
+<a:ObjectID>A7BF3EB1-D45D-47C6-885E-44F77F2F68CB</a:ObjectID>
+<a:Name>主机</a:Name>
+<a:Code>host</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>数据库主机；SQLite 为空，图形化连接表单使用
+@len 0..=255</a:Comment>
+<a:DataType>VARCHAR(255)</a:DataType>
+<a:Length>255</a:Length>
+<a:GlobalObjectID/>
+</o:Column>
+<o:Column Id="o301">
+<a:ObjectID>D805C393-CD3F-41FD-897D-564E2206BAF3</a:ObjectID>
+<a:Name>端口</a:Name>
+<a:Code>port</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>数据库端口；SQLite 为空
+@range 1..=65535</a:Comment>
+<a:DataType>INT4(4)</a:DataType>
+<a:Length>4</a:Length>
+<a:GlobalObjectID/>
+</o:Column>
+<o:Column Id="o302">
+<a:ObjectID>646A71FB-1C2E-4EFE-9B5B-F4F2F25EFD51</a:ObjectID>
+<a:Name>数据库名</a:Name>
+<a:Code>database_name</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>数据库名；SQLite 存文件路径
+@len 0..=200</a:Comment>
+<a:DataType>VARCHAR(200)</a:DataType>
+<a:Length>200</a:Length>
+<a:GlobalObjectID/>
+</o:Column>
+<o:Column Id="o303">
+<a:ObjectID>F481B7C2-CBF0-4D69-8E84-7BE95D82E453</a:ObjectID>
+<a:Name>用户名</a:Name>
+<a:Code>username</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>只读账号用户名；SQLite 为空
+@len 0..=100</a:Comment>
+<a:DataType>VARCHAR(100)</a:DataType>
+<a:Length>100</a:Length>
+<a:GlobalObjectID/>
+</o:Column>
+<o:Column Id="o304">
+<a:ObjectID>87263AE8-A0BB-44D9-9199-C782DC3CD755</a:ObjectID>
+<a:Name>密码</a:Name>
+<a:Code>password</a:Code>
+<a:CreationDate>1795918430</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1795918430</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>只读账号密码密文（AES-256-GCM，base64），不回显</a:Comment>
+<a:DataType>TEXT</a:DataType>
 <a:GlobalObjectID/>
 </o:Column>
 <o:Column Id="o106">
@@ -4077,19 +4130,6 @@ PhysOpts=</a:ModelOptionsText>
 <o:Column Ref="o101"/>
 </c:Key.Columns>
 </o:Key>
-<o:Key Id="o115">
-<a:ObjectID>ECEA1402-8108-4BD5-ACC4-820322306D25</a:ObjectID>
-<a:Name>编码</a:Name>
-<a:Code>code</a:Code>
-<a:CreationDate>1795918430</a:CreationDate>
-<a:Creator>张柏子</a:Creator>
-<a:ModificationDate>1795918430</a:ModificationDate>
-<a:Modifier>张柏子</a:Modifier>
-<a:GlobalObjectID/>
-<c:Key.Columns>
-<o:Column Ref="o102"/>
-</c:Key.Columns>
-</o:Key>
 </c:Keys>
 <c:Indexes>
 <o:Index Id="o116">
@@ -4118,36 +4158,6 @@ PhysOpts=</a:ModelOptionsText>
 </c:Column>
 <c:Elements>
 <o:Column Ref="o101"/>
-</c:Elements>
-</o:IndexColumn>
-</c:IndexColumns>
-</o:Index>
-<o:Index Id="o118">
-<a:ObjectID>E4ACA7B0-0EF5-4976-A238-8470C266FA11</a:ObjectID>
-<a:Name>AK_DCC_DATASOURCE_CODE</a:Name>
-<a:Code>AK_DCC_DATASOURCE_CODE</a:Code>
-<a:CreationDate>1795918430</a:CreationDate>
-<a:Creator>张柏子</a:Creator>
-<a:ModificationDate>1795918430</a:ModificationDate>
-<a:Modifier>张柏子</a:Modifier>
-<a:GlobalObjectID/>
-<a:Unique>1</a:Unique>
-<c:LinkedObject>
-<o:Key Ref="o115"/>
-</c:LinkedObject>
-<c:IndexColumns>
-<o:IndexColumn Id="o119">
-<a:ObjectID>ABA6E953-706A-4F76-98D7-63E3A6DF308F</a:ObjectID>
-<a:CreationDate>1795918430</a:CreationDate>
-<a:Creator>张柏子</a:Creator>
-<a:ModificationDate>1795918430</a:ModificationDate>
-<a:Modifier>张柏子</a:Modifier>
-<a:GlobalObjectID/>
-<c:Column>
-<o:Column Ref="o102"/>
-</c:Column>
-<c:Elements>
-<o:Column Ref="o102"/>
 </c:Elements>
 </o:IndexColumn>
 </c:IndexColumns>
@@ -4227,15 +4237,15 @@ PhysOpts=</a:ModelOptionsText>
 </o:Column>
 <o:Column Id="o124">
 <a:ObjectID>FCBE939A-5AF2-4791-9B78-FB269CB8FD04</a:ObjectID>
-<a:Name>数据源编码</a:Name>
-<a:Code>datasource_code</a:Code>
+<a:Name>数据源ID</a:Name>
+<a:Code>datasource_id</a:Code>
 <a:CreationDate>1795918430</a:CreationDate>
 <a:Creator>张柏子</a:Creator>
 <a:ModificationDate>1795918430</a:ModificationDate>
 <a:Modifier>张柏子</a:Modifier>
-<a:Comment>所属数据源编码（dcc_datasource.code）</a:Comment>
-<a:DataType>VARCHAR(50)</a:DataType>
-<a:Length>50</a:Length>
+<a:Comment>所属数据源ID（dcc_datasource.id）</a:Comment>
+<a:DataType>INT8(8)</a:DataType>
+<a:Length>8</a:Length>
 <a:Column.Mandatory>1</a:Column.Mandatory>
 <a:GlobalObjectID/>
 </o:Column>

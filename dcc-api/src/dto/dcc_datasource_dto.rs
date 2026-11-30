@@ -3,22 +3,40 @@ use robotech::macros::crud_dto;
 
 /// # 数据源
 ///
-/// 连接串落库（界面维护），因此这里带 `@secret`：接口不回显、日志脱敏，
-/// 库里存的是 AES-GCM 密文（明文只在保存那一刻出现）。
+/// 默认用图形化连接字段（`host` / `port` / `database_name` / `username` /
+/// `password`）由服务端拼连接串；`url` 是高级兼容入口，直接提交完整
+/// `postgres://` / `mysql://` / `mariadb://` / `sqlite://` 连接串。
+///
+/// 密码和连接串都带 `@secret`：接口不回显、日志脱敏，库里存 AES-GCM 密文。
+/// 修改时密码留空表示沿用旧密码，只有换地址/库/账号才必须重新填写。
 #[crud_dto]
 pub struct DccDatasourceDto {
-    /// 编码（唯一，检查项按它引用）
-    /// @len 1..=50
-    pub code: String,
     /// 名称
     /// @len 1..=50
     pub name: String,
     /// 类型
     pub kind: DatasourceKind,
-    /// 连接串（sqlx URL，必须用只读账号）
+    /// 主机；SQLite 留空
+    /// @len 0..=255
+    pub host: Option<String>,
+    /// 端口；SQLite 留空
+    /// @range 1..=65535
+    pub port: Option<i32>,
+    /// 数据库名；SQLite 填文件路径
+    /// @len 0..=200
+    pub database_name: Option<String>,
+    /// 只读账号用户名；SQLite 留空
+    /// @len 0..=100
+    pub username: Option<String>,
+    /// 只读账号密码；编辑时留空表示沿用旧密码
+    /// @len 0..=200
+    /// @secret
+    pub password: Option<String>,
+    /// 完整连接串（高级方式，填了优先使用）
     ///
-    /// postgres:// / mysql:// / mariadb:// / sqlite://
-    /// @len 1..=500
+    /// postgres:// / mysql:// / mariadb:// / sqlite://；必须使用只读账号。
+    /// 图形化方式提交空串，由服务端按连接字段生成；编辑时留空表示不改。
+    /// @len 0..=500
     /// @secret
     pub url: String,
     /// 连接池上限

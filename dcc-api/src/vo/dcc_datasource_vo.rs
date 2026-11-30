@@ -3,18 +3,24 @@ use robotech::macros::vo;
 
 /// # 数据源
 ///
-/// **不返回连接串**：里面有口令，`@secret` 的约定是「不回显原值」。界面需要
-/// 展示时只看编码/名称/类型；要换连接串就整体重新保存一次（服务端加密落库）。
+/// **不返回连接串和密码**：里面有口令，`@secret` 的约定是「不回显原值」。
+/// 图形化编辑所需的主机/端口/库/账号照常返回，密码留空表示沿用旧值。
 #[vo]
 pub struct DccDatasourceVo {
     /// ID
     pub id: u64,
-    /// 编码
-    pub code: String,
     /// 名称
     pub name: String,
     /// 类型
     pub kind: DatasourceKind,
+    /// 主机；SQLite 为空
+    pub host: Option<String>,
+    /// 端口；SQLite 为空
+    pub port: Option<i32>,
+    /// 数据库名；SQLite 存文件路径
+    pub database_name: Option<String>,
+    /// 只读账号用户名；SQLite 为空
+    pub username: Option<String>,
     /// 连接池上限
     pub max_conns: i32,
     /// 获取连接的超时（毫秒）

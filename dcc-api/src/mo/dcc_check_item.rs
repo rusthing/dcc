@@ -21,8 +21,8 @@ pub struct Model {
     pub name: String,
     /// 所属分组ID（空表示未分组）
     pub group_id: Option<i64>,
-    /// 数据源编码（引用 `dcc_datasource.code`）
-    pub datasource_code: String,
+    /// 数据源ID（引用 `dcc_datasource.id`）
+    pub datasource_id: i64,
     /// 检查 SQL（只允许单条 SELECT / WITH）
     #[sea_orm(column_type = "Text")]
     pub check_sql: String,

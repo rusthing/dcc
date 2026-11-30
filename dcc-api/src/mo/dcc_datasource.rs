@@ -5,28 +5,35 @@ use serde::{Deserialize, Serialize};
 
 /// # 数据源
 ///
-/// 连接串**密文落库**：`url` 列存的是 AES-GCM 密文（base64），明文只出现在
-/// 保存请求与服务启动时的内存里。主密钥在配置文件 `[dcc.security]` 中，不进库——
-/// 库被拖走时连接串仍是密文。
+/// 连接信息按 `kind + host + port + database_name + username + password` 结构化
+/// 保存，界面用这些字段做图形化配置；`url` 是服务端拼好的 sqlx 连接串密文，
+/// 运行时使用，查询接口不回显。密码同样单独加密，编辑时留空表示沿用旧密码。
 ///
-/// `code` 是检查项引用数据源的唯一键；改编码等于让所有引用它的检查项失联，
-/// 所以修改走 `before_modify` 的不可变校验。
+/// 检查项按 `id` 引用数据源，不再依赖可变的业务编码。
 #[sea_orm::model]
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize, Default)]
 #[sea_orm(table_name = "dcc_datasource")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, unique)]
     pub id: i64,
-    /// 编码
-    #[sea_orm(unique)]
-    pub code: String,
     /// 名称
     pub name: String,
     /// 类型：0=PostgreSQL，1=MySQL，2=MariaDB，3=SQLite
     pub kind: i16,
-    /// 连接串密文（AES-GCM，base64）
+    /// 连接串密文（AES-GCM，base64），由连接字段生成
     #[sea_orm(column_type = "Text")]
     pub url: String,
+    /// 主机；SQLite 为空
+    pub host: Option<String>,
+    /// 端口；SQLite 为空
+    pub port: Option<i32>,
+    /// 数据库名；SQLite 存文件路径
+    pub database_name: Option<String>,
+    /// 只读账号用户名；SQLite 为空
+    pub username: Option<String>,
+    /// 只读账号密码密文（AES-GCM，base64）
+    #[sea_orm(column_type = "Text")]
+    pub password: Option<String>,
     /// 连接池上限
     pub max_conns: i32,
     /// 获取连接超时（毫秒）

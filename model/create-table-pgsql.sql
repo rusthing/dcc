@@ -9,10 +9,14 @@
 /*==============================================================*/
 create table dcc_datasource (
    id                   INT8                 not null,
-   code                 VARCHAR(50)          not null,
    name                 VARCHAR(50)          not null,
    kind                 INT2                 not null,
    url                  TEXT                 not null,
+   host                 VARCHAR(255),
+   port                 INT4,
+   database_name        VARCHAR(200),
+   username             VARCHAR(100),
+   password             TEXT,
    max_conns            INT4                 not null,
    acquire_timeout_ms   INT8                 not null,
    enabled              BOOL                 not null,
@@ -25,13 +29,28 @@ create table dcc_datasource (
 );
 
 comment on table dcc_datasource is
-'数据源（连接串密文落库，主密钥在配置文件里）';
+'数据源（连接信息结构化，密码与连接串密文落库，主密钥在配置文件里）';
 
 comment on column dcc_datasource.kind is
 '类型：0=PostgreSQL，1=MySQL，2=MariaDB，3=SQLite';
 
 comment on column dcc_datasource.url is
-'连接串密文（AES-256-GCM，base64(nonce||ciphertext)）';
+'连接串密文（AES-256-GCM，base64(nonce||ciphertext)），由图形化连接字段生成，运行时使用';
+
+comment on column dcc_datasource.host is
+'数据库主机；SQLite 为空';
+
+comment on column dcc_datasource.port is
+'数据库端口；SQLite 为空';
+
+comment on column dcc_datasource.database_name is
+'数据库名；SQLite 存文件路径';
+
+comment on column dcc_datasource.username is
+'只读账号用户名；SQLite 为空';
+
+comment on column dcc_datasource.password is
+'只读账号密码密文（AES-256-GCM，base64），不回显';
 
 
 
@@ -65,7 +84,7 @@ create table dcc_check_item (
    code                 VARCHAR(50)          not null,
    name                 VARCHAR(100)         not null,
    group_id             INT8,
-   datasource_code      VARCHAR(50)          not null,
+   datasource_id        INT8                 not null,
    check_sql            TEXT                 not null,
    expect_kind          INT2                 not null,
    expect_json          TEXT,

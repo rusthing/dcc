@@ -13,7 +13,7 @@ use crate::vo::DccDatasourceSchemaVo;
 /// # 测试数据源连接
 ///
 /// 用已保存的（解密后的）连接串建一次池并跑 `select 1`。连接失败会返回业务错误，
-/// 错误信息里带数据源编码，便于在列表上直接定位。
+/// 错误信息里带数据源名称，便于在列表上直接定位。
 #[utoipa::path(
     post,
     path = "/dcc/datasource/test-connection",

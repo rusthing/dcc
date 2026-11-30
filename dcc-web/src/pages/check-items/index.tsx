@@ -123,7 +123,7 @@ export default function CheckItemPage() {
     void loadStates();
     void loadGroups();
     datasourceApi
-      .page({ _page: 1, _size: 200, enabled: true })
+      .page({ _page: 1, _size: 200 })
       .then((result) => setDatasources(result.list))
       .catch(() => setDatasources([]));
     checkItemApi
@@ -139,6 +139,10 @@ export default function CheckItemPage() {
   }, [selectedGroup, keyword]);
 
   const groupPaths = useMemo(() => pathMap(groupTree), [groupTree]);
+  const datasourceNames = useMemo(
+    () => new Map(datasources.map((datasource) => [datasource.id, datasource.name])),
+    [datasources],
+  );
   const groupNameByCode = useMemo(() => {
     const map = new Map<string, string>();
     const walk = (list: DccCheckGroupTreeVo[]) => {
@@ -420,8 +424,8 @@ export default function CheckItemPage() {
                       <StatusTag status={state.status} />
                       <Tag color={SEVERITY_COLOR[record.severity]} bordered={false}>{SEVERITY_LABEL[record.severity]}</Tag>
                     </Space>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis={{ tooltip: `${record.datasourceCode} · ${formatDurationMs(record.intervalMs)} · 下次 ${formatMs(state.nextCheckMs)}` }}>
-                      {record.datasourceCode} · {formatDurationMs(record.intervalMs)} · 连续 {state.breachCount} 次
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis={{ tooltip: `${datasourceNames.get(record.datasourceId) ?? '数据源已删除'} · ${formatDurationMs(record.intervalMs)} · 下次 ${formatMs(state.nextCheckMs)}` }}>
+                      {datasourceNames.get(record.datasourceId) ?? '数据源已删除'} · {formatDurationMs(record.intervalMs)} · 连续 {state.breachCount} 次
                     </Typography.Text>
                   </Space>
                 );

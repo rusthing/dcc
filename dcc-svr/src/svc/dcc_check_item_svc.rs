@@ -78,17 +78,14 @@ impl DccCheckItemSvc {
         if let Some(sql) = add_dto.check_sql.as_deref() {
             ensure_read_only(sql).map_err(invalid)?;
         }
-        if let Some(code) = add_dto.datasource_code.as_deref() {
-            ensure_datasource(code, db).await?;
+        if let Some(id) = add_dto.datasource_id {
+            ensure_datasource(id.0, db).await?;
         }
         if let Some(ms) = add_dto.interval_ms {
             ensure_interval_multiple(ms.0)?;
         }
-        if let (Some(sql), Some(code)) = (
-            add_dto.check_sql.as_deref(),
-            add_dto.datasource_code.as_deref(),
-        ) {
-            precheck_sql(code, sql, db).await?;
+        if let (Some(sql), Some(id)) = (add_dto.check_sql.as_deref(), add_dto.datasource_id) {
+            precheck_sql(id.0, sql, db).await?;
         }
         Ok(add_dto)
     }
@@ -111,17 +108,14 @@ impl DccCheckItemSvc {
         if let Some(sql) = modify_dto.check_sql.as_deref() {
             ensure_read_only(sql).map_err(invalid)?;
         }
-        if let Some(code) = modify_dto.datasource_code.as_deref() {
-            ensure_datasource(code, db).await?;
+        if let Some(id) = modify_dto.datasource_id {
+            ensure_datasource(id.0, db).await?;
         }
         if let Some(ms) = modify_dto.interval_ms {
             ensure_interval_multiple(ms.0)?;
         }
-        if let (Some(sql), Some(code)) = (
-            modify_dto.check_sql.as_deref(),
-            modify_dto.datasource_code.as_deref(),
-        ) {
-            precheck_sql(code, sql, db).await?;
+        if let (Some(sql), Some(id)) = (modify_dto.check_sql.as_deref(), modify_dto.datasource_id) {
+            precheck_sql(id.0, sql, db).await?;
         }
         Ok(modify_dto)
     }
@@ -178,11 +172,11 @@ impl DccCheckItemSvc {
         let started = now_ms();
 
         let ds = DsEntity::find()
-            .filter(DsColumn::Code.eq(&item.datasource_code))
+            .filter(DsColumn::Id.eq(item.datasource_id))
             .one(db.as_ref())
             .await
             .map_err(db_err)?
-            .ok_or_else(|| SvcError::NotFound(format!("数据源 {} 不存在", item.datasource_code)))?;
+            .ok_or_else(|| SvcError::NotFound(format!("数据源 {} 不存在", item.datasource_id)))?;
 
         let pool = match pool_for(&ds).await {
             Ok(pool) => pool,
@@ -483,11 +477,11 @@ impl DccCheckItemSvc {
         let db = get_db_conn()?;
 
         let ds = DsEntity::find()
-            .filter(DsColumn::Code.eq(&item.datasource_code))
+            .filter(DsColumn::Id.eq(item.datasource_id))
             .one(db.as_ref())
             .await?;
         let Some(ds) = ds else {
-            let outcome = error_outcome(format!("数据源 {} 不存在", item.datasource_code));
+            let outcome = error_outcome(format!("数据源 {} 不存在", item.datasource_id));
             let message = outcome.error_text();
             Self::persist(
                 item,
@@ -848,9 +842,9 @@ fn invalid(msg: impl Into<String>) -> SvcError {
 /// 用 `EXPLAIN <sql>` 让目标库自己解析：比通用 SQL 解析器准（方言、`::` 转换、
 /// 厂商扩展都不会误判），又不真正执行查询。数据源连不上时**放行并告警**——库
 /// 故障不应该连带把规则编辑也锁死；真正执行时仍会落 `Error` 状态并报警。
-async fn precheck_sql<C: ConnectionTrait>(code: &str, sql: &str, db: &C) -> Result<(), SvcError> {
+async fn precheck_sql<C: ConnectionTrait>(id: u64, sql: &str, db: &C) -> Result<(), SvcError> {
     let Some(ds) = DsEntity::find()
-        .filter(DsColumn::Code.eq(code))
+        .filter(DsColumn::Id.eq(i64::try_from(id).unwrap_or(i64::MAX)))
         .one(db)
         .await
         .map_err(db_err)?
@@ -860,7 +854,7 @@ async fn precheck_sql<C: ConnectionTrait>(code: &str, sql: &str, db: &C) -> Resu
     let pool = match pool_for(&ds).await {
         Ok(pool) => pool,
         Err(e) => {
-            warn!("数据源<{code}> 暂不可用，跳过 SQL 语法预检: {e:#}");
+            warn!("数据源<{id}> 暂不可用，跳过 SQL 语法预检: {e:#}");
             return Ok(());
         }
     };
@@ -871,17 +865,15 @@ async fn precheck_sql<C: ConnectionTrait>(code: &str, sql: &str, db: &C) -> Resu
     Ok(())
 }
 
-async fn ensure_datasource<C: ConnectionTrait>(code: &str, db: &C) -> Result<(), SvcError> {
+async fn ensure_datasource<C: ConnectionTrait>(id: u64, db: &C) -> Result<(), SvcError> {
     let exists = DsEntity::find()
-        .filter(DsColumn::Code.eq(code))
+        .filter(DsColumn::Id.eq(i64::try_from(id).unwrap_or(i64::MAX)))
         .one(db)
         .await
         .map_err(db_err)?
         .is_some();
     if !exists {
-        return Err(invalid(format!(
-            "数据源 {code} 不存在，请先在数据源页面维护"
-        )));
+        return Err(invalid(format!("数据源 {id} 不存在，请先在数据源页面维护")));
     }
     Ok(())
 }

@@ -55,12 +55,19 @@ export type CheckSeverity = 0 | 1 | 2 | 3;
 /** 检查状态：0=正常，1=不符合预期，2=执行失败 */
 export type CheckStatus = 0 | 1 | 2;
 
-/** 数据源（连接串不回显） */
+/** 数据源（连接串和密码不回显） */
 export interface DccDatasourceVo extends AuditFields {
   id: Id;
-  code: string;
   name: string;
   kind: DatasourceKind;
+  /** 主机；SQLite 为空 */
+  host?: string | null;
+  /** 端口；SQLite 为空 */
+  port?: number | null;
+  /** 数据库名；SQLite 存文件路径 */
+  databaseName?: string | null;
+  /** 只读账号用户名；SQLite 为空 */
+  username?: string | null;
   maxConns: number;
   acquireTimeoutMs: Id;
   enabled: boolean;
@@ -92,7 +99,7 @@ export interface DccCheckItemVo extends AuditFields {
   name: string;
   /** 所属分组ID；空表示未分组 */
   groupId?: Id | null;
-  datasourceCode: string;
+  datasourceId: Id;
   checkSql: string;
   expectKind: ExpectKind;
   expectJson?: string | null;
@@ -174,10 +181,19 @@ export interface DccOverviewVo {
 
 /** 数据源新增 / 修改 */
 export interface DccDatasourceInput {
-  code: string;
   name: string;
   kind: DatasourceKind;
-  /** 新增必填；修改时留空表示保持原连接串 */
+  /** 图形化连接：主机；SQLite 留空 */
+  host?: string;
+  /** 图形化连接：端口；SQLite 留空 */
+  port?: number;
+  /** 图形化连接：数据库名；SQLite 填文件路径 */
+  databaseName?: string;
+  /** 图形化连接：只读账号用户名；SQLite 留空 */
+  username?: string;
+  /** 只读账号密码；编辑时留空表示沿用旧密码 */
+  password?: string;
+  /** 高级方式：完整连接串，填了优先使用 */
   url?: string;
   maxConns: number;
   acquireTimeoutMs: Id;
@@ -185,10 +201,7 @@ export interface DccDatasourceInput {
   remark?: string | null;
 }
 
-export type DccDatasourceModifyInput = Partial<Omit<DccDatasourceInput, 'url'>> & {
-  id: Id;
-  url?: string;
-};
+export type DccDatasourceModifyInput = Partial<DccDatasourceInput> & { id: Id };
 
 /** 检查项新增 / 修改 */
 export interface DccCheckItemInput {
@@ -196,7 +209,7 @@ export interface DccCheckItemInput {
   name: string;
   /** 所属分组ID；空表示未分组 */
   groupId?: Id | null;
-  datasourceCode: string;
+  datasourceId: Id;
   checkSql: string;
   expectKind: ExpectKind;
   expectJson?: string | null;

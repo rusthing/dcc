@@ -26,9 +26,9 @@ struct Entry {
     pool: Pool<Any>,
 }
 
-static POOLS: OnceLock<RwLock<HashMap<String, Entry>>> = OnceLock::new();
+static POOLS: OnceLock<RwLock<HashMap<i64, Entry>>> = OnceLock::new();
 
-fn pools() -> &'static RwLock<HashMap<String, Entry>> {
+fn pools() -> &'static RwLock<HashMap<i64, Entry>> {
     POOLS.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
@@ -49,7 +49,7 @@ pub fn init_drivers() {
 /// 可 clone 的 `Pool<Any>`；连接失败/解密失败返回 `Err`，由调用方决定标记
 /// 该检查项为「执行失败」而不是让整轮扫描失败。
 pub async fn pool_for(ds: &DatasourceModel) -> anyhow::Result<Pool<Any>> {
-    if let Some(entry) = pools().read().await.get(&ds.code)
+    if let Some(entry) = pools().read().await.get(&ds.id)
         && entry.updated_ms == ds.update_ms
         && entry.cipher == ds.url
     {
@@ -64,10 +64,10 @@ pub async fn pool_for(ds: &DatasourceModel) -> anyhow::Result<Pool<Any>> {
         ))
         .connect(&url)
         .await
-        .map_err(|e| anyhow::anyhow!("连接数据源 {} 失败: {e}", ds.code))?;
+        .map_err(|e| anyhow::anyhow!("连接数据源<{}>(id={}) 失败: {e}", ds.name, ds.id))?;
 
     pools().write().await.insert(
-        ds.code.clone(),
+        ds.id,
         Entry {
             updated_ms: ds.update_ms,
             cipher: ds.url.clone(),
@@ -81,6 +81,6 @@ pub async fn pool_for(ds: &DatasourceModel) -> anyhow::Result<Pool<Any>> {
 ///
 /// 删除数据源或确认连接串换过时调用；正常改配置靠 `updated_ms` 自动重建，
 /// 不需要调用它。
-pub async fn evict(code: &str) {
-    pools().write().await.remove(code);
+pub async fn evict(id: i64) {
+    pools().write().await.remove(&id);
 }
