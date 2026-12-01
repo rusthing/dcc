@@ -1,28 +1,31 @@
 /**
- * # SQL 检查图形配置
+ * # SQL 图形生成器
  *
- * 把「一条只读 SQL + 一条判据」拆成可选项：数据源 → 表 → 字段 → 简单 AND
- * 条件 → 判据。生成结果仍是普通 `checkSql` / `expectJson`，保存后与手写模式
- * 完全等价，复杂 SQL 随时可以切回手写。
+ * 只负责把「数据源 → 表 → 字段 → AND 条件」拼成一条只读 SQL，**不直接改表单
+ * 的值**：用户点「生成并填入 SQL」后才覆盖检查 SQL。因此它既可以当新手的
+ * 脚手架，也不会在编辑已有检查项时悄悄替换运营手写的 SQL。
  *
- * 跨库差异只集中在下面几个 helper：标识符引用、文本转换、epoch 毫秒表达式；
- * 其余部分三种库通用。
+ * 判据参数（计数上下限、比较方式、最大年龄）在表单的「检查规则」里配置，这里
+ * 只按判据类型生成对应形态的 SQL；跨库差异集中在标识符引用、文本转换、epoch
+ * 表达式三个 helper 里。
  */
 
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
-import { Alert, Button, Col, Divider, Input, InputNumber, Row, Select, Space, Typography } from 'antd';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { Alert, Button, Col, Divider, Input, Row, Select, Space, Typography } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
 import { datasourceApi } from '../../api/datasource';
 import type {
   DatasourceKind,
   DccDatasourceVo,
   DccTableSchemaVo,
   ExpectKind,
+  TimeFormat,
 } from '../../api/types';
+import { isDecimal } from './rule';
 
 type Agg = 'first' | 'max' | 'min' | 'sum' | 'avg';
-type CompareOp = 'eq' | 'ne' | 'range';
 type CondOp = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'like' | 'is_null' | 'not_null';
+type TimeStorage = 'timestamp' | 'epochMs' | 'epochSec';
 
 interface Condition {
   key: number;
@@ -33,17 +36,11 @@ interface Condition {
 }
 
 const AGG_OPTIONS: { value: Agg; label: string }[] = [
-  { value: 'first', label: '第一行' },
+  { value: 'first', label: '第一行（可加排序）' },
   { value: 'max', label: '最大值' },
   { value: 'min', label: '最小值' },
   { value: 'sum', label: '求和' },
   { value: 'avg', label: '平均值' },
-];
-
-const COMPARE_OPTIONS: { value: CompareOp; label: string }[] = [
-  { value: 'eq', label: '等于' },
-  { value: 'ne', label: '不等于' },
-  { value: 'range', label: '区间' },
 ];
 
 const COND_OPTIONS: { value: CondOp; label: string }[] = [
@@ -58,10 +55,10 @@ const COND_OPTIONS: { value: CondOp; label: string }[] = [
   { value: 'not_null', label: '不为空' },
 ];
 
-const AGE_UNITS = [
-  { value: 1, label: '秒' },
-  { value: 60, label: '分钟' },
-  { value: 3600, label: '小时' },
+const TIME_STORAGE_OPTIONS: { value: TimeStorage; label: string }[] = [
+  { value: 'timestamp', label: 'timestamp / datetime（数据库时间类型）' },
+  { value: 'epochMs', label: 'bigint 毫秒时间戳' },
+  { value: 'epochSec', label: 'bigint 秒时间戳' },
 ];
 
 function tableKey(table: DccTableSchemaVo): string {
@@ -85,12 +82,31 @@ function castText(kind: DatasourceKind, expr: string): string {
   return `cast(${expr} as text)`;
 }
 
-/** freshness 的 epoch 毫秒；三种库的日期函数不同，这里集中处理 */
+/** freshness：数据库时间类型 → epoch 毫秒 */
 function epochMsMax(kind: DatasourceKind, column: string): string {
   const col = quoteIdent(kind, column);
   if (kind === 0) return `((extract(epoch from max(${col})) * 1000)::bigint)::text`;
-  if (kind === 1 || kind === 2) return `cast(unix_timestamp(max(${col})) * 1000 as char)`;
+  if (kind === 1 || kind === 2) {
+    // unix_timestamp 对带毫秒的 datetime 会返回小数；先取整再转文本，避免
+    // 生成 `1699999999123.000` 这种无法被整数判据解析的值
+    return `cast(cast(unix_timestamp(max(${col})) * 1000 as signed) as char)`;
+  }
   return `cast(cast((julianday(max(${col})) - 2440587.5) * 86400000 as integer) as text)`;
+}
+
+/** freshness：数据库时间类型 → epoch 秒 */
+function epochSecMax(kind: DatasourceKind, column: string): string {
+  const col = quoteIdent(kind, column);
+  if (kind === 0) return `(extract(epoch from max(${col}))::bigint)::text`;
+  if (kind === 1 || kind === 2) {
+    return `cast(cast(unix_timestamp(max(${col})) as signed) as char)`;
+  }
+  return `cast(cast((julianday(max(${col})) - 2440587.5) * 86400 as integer) as text)`;
+}
+
+/** 数字 epoch 列：直接取最大值再转文本 */
+function maxAsText(kind: DatasourceKind, column: string): string {
+  return castText(kind, `max(${quoteIdent(kind, column)})`);
 }
 
 function literal(condition: Condition): string {
@@ -102,7 +118,12 @@ function literal(condition: Condition): string {
 function whereClause(kind: DatasourceKind, conditions: Condition[]): string {
   const parts = conditions
     .filter((condition) => condition.column && condition.op)
-    .filter((condition) => condition.op === 'is_null' || condition.op === 'not_null' || condition.value.trim() !== '')
+    .filter(
+      (condition) =>
+        condition.op === 'is_null' ||
+        condition.op === 'not_null' ||
+        condition.value.trim() !== '',
+    )
     .map((condition) => {
       const left = quoteIdent(kind, condition.column);
       if (condition.op === 'is_null') return `${left} is null`;
@@ -131,12 +152,17 @@ export function SqlCheckBuilder({
   datasources,
   datasourceId,
   expectKind,
-  onChange,
+  timeFormat,
+  sampleLimit,
+  onApply,
 }: {
   datasources: DccDatasourceVo[];
   datasourceId: string;
   expectKind: ExpectKind;
-  onChange: (payload: { checkSql: string; expectJson: string }) => void;
+  /** 判据里已选的时间单位；图形生成会按它选时间值的存储形式 */
+  timeFormat?: TimeFormat;
+  sampleLimit: number;
+  onApply: (payload: { sql: string; timeFormat?: TimeFormat }) => void;
 }) {
   const datasource = datasources.find((item) => item.id === datasourceId);
   const kind: DatasourceKind = datasource?.kind ?? 0;
@@ -149,18 +175,11 @@ export function SqlCheckBuilder({
   const [agg, setAgg] = useState<Agg>('max');
   const [valueColumn, setValueColumn] = useState('');
   const [timeColumn, setTimeColumn] = useState('');
-  const [countMin, setCountMin] = useState<number | null>(0);
-  const [countMax, setCountMax] = useState<number | null>(null);
-  const [compareOp, setCompareOp] = useState<CompareOp>('eq');
-  const [scalarValue, setScalarValue] = useState('0');
-  const [scalarMin, setScalarMin] = useState<number | null>(0);
-  const [scalarMax, setScalarMax] = useState<number | null>(null);
-  const [age, setAge] = useState<number | null>(10);
-  const [ageUnit, setAgeUnit] = useState(60);
-  const [expectSql, setExpectSql] = useState('');
-
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
+  // 只描述“列里存的是什么”，不拿判据单位猜；具体列类型由下面的 effect 识别。
+  // 初始给 timestamp 是安全默认，数字列会在拿到字段类型后自动切到 epochMs/Sec。
+  const [timeStorage, setTimeStorage] = useState<TimeStorage>('timestamp');
+  const [orderColumn, setOrderColumn] = useState('');
+  const [orderDirection, setOrderDirection] = useState<'asc' | 'desc'>('desc');
 
   useEffect(() => {
     if (!datasource?.id) {
@@ -207,12 +226,27 @@ export function SqlCheckBuilder({
   useEffect(() => {
     const first = columns[0]?.name ?? '';
     setValueColumn(first);
-    const time = columns.find((column) => /time|date|_at$|created|updated/i.test(column.name))?.name ?? first;
+    const time =
+      columns.find((column) => /time|date|_at$|created|updated/i.test(column.name))?.name ?? first;
     setTimeColumn(time);
+    setOrderColumn(time);
     setConditions([]);
     // columns 身份随 schema 重取而变；用 columnKey 避免同表重复重置
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTable?.schema, selectedTable?.name, columnKey]);
+
+  // 时间列是数据库时间类型还是数字 epoch，按字段类型猜一个默认；用户仍可手动改。
+  // 数字列默认跟随判据的 timeFormat，避免 bigint 秒列被生成成毫秒表达式。
+  useEffect(() => {
+    if (expectKind !== 3 || !timeColumn) return;
+    const type = columns.find((column) => column.name === timeColumn)?.dataType.toLowerCase() ?? '';
+    if (/timestamp|datetime|date|time/.test(type)) setTimeStorage('timestamp');
+    else if (/int|bigint|numeric|decimal/.test(type)) {
+      setTimeStorage(timeFormat === 'epochSec' ? 'epochSec' : 'epochMs');
+    }
+    // columns 身份随 schema 重取而变；用 columnKey 避免同表重复重置
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeColumn, columnKey, expectKind, timeFormat]);
 
   const sql = useMemo(() => {
     const from = tableRef(kind, selectedTable);
@@ -220,52 +254,66 @@ export function SqlCheckBuilder({
     const where = whereClause(kind, conditions);
 
     if (expectKind === 0) {
-      return `select 1 from ${from}${where} limit 1`;
+      // 明细行是异常样本：取全部列（非文本列在样本里显示 null），只限制行数
+      const limit = Number.isFinite(sampleLimit) ? Math.max(1, Math.trunc(sampleLimit)) : 20;
+      return `select * from ${from}${where} limit ${limit}`;
     }
     if (expectKind === 1) {
       return `select ${castText(kind, 'count(*)')} from ${from}${where}`;
     }
     if (expectKind === 2) {
       if (!valueColumn) return '';
-      const expr = agg === 'first' ? castText(kind, quoteIdent(kind, valueColumn)) : castText(kind, `${agg}(${quoteIdent(kind, valueColumn)})`);
-      const tail = agg === 'first' ? ' limit 1' : '';
-      return `select ${expr} from ${from}${where}${tail}`;
+      if (agg === 'first') {
+        const order = orderColumn
+          ? ` order by ${quoteIdent(kind, orderColumn)} ${orderDirection}`
+          : '';
+        return `select ${castText(kind, quoteIdent(kind, valueColumn))} from ${from}${where}${order} limit 1`;
+      }
+      return `select ${castText(kind, `${agg}(${quoteIdent(kind, valueColumn)})`)} from ${from}${where}`;
     }
     if (expectKind === 3) {
       if (!timeColumn) return '';
-      return `select ${epochMsMax(kind, timeColumn)} from ${from}${where}`;
+      if (timeStorage === 'timestamp') {
+        const expr = timeFormat === 'epochSec' ? epochSecMax : epochMsMax;
+        return `select ${expr(kind, timeColumn)} from ${from}${where}`;
+      }
+      if (timeStorage === 'epochSec') return `select ${epochSecMax(kind, timeColumn)} from ${from}${where}`;
+      return `select ${maxAsText(kind, timeColumn)} from ${from}${where}`;
     }
     if (!valueColumn) return '';
     return `select distinct ${castText(kind, quoteIdent(kind, valueColumn))} from ${from}${where}`;
-  }, [agg, conditions, expectKind, kind, selectedTable, timeColumn, valueColumn]);
+  }, [
+    agg,
+    conditions,
+    expectKind,
+    kind,
+    orderColumn,
+    orderDirection,
+    sampleLimit,
+    selectedTable,
+    timeColumn,
+    timeFormat,
+    timeStorage,
+    valueColumn,
+  ]);
 
-  const expectJson = useMemo(() => {
-    if (expectKind === 0) return '';
-    if (expectKind === 1) {
-      const body: Record<string, number> = {};
-      if (countMin !== null) body.min = countMin;
-      if (countMax !== null) body.max = countMax;
-      return JSON.stringify(body);
-    }
-    if (expectKind === 2) {
-      if (compareOp === 'range') {
-        const body: Record<string, number> = {};
-        if (scalarMin !== null) body.min = scalarMin;
-        if (scalarMax !== null) body.max = scalarMax;
-        return JSON.stringify(body);
+  /** 生成时要把 freshness 的时间单位同步给判据，否则 SQL 与判据会错位 */
+  const timeFormatOfSql = (): TimeFormat | undefined => {
+    if (expectKind !== 3) return undefined;
+    if (timeStorage === 'epochSec') return 'epochSec';
+    if (timeStorage === 'timestamp' && timeFormat === 'epochSec') return 'epochSec';
+    return 'epochMs';
+  };
+
+  const conditionError = useMemo(() => {
+    for (const condition of conditions) {
+      if (condition.op === 'is_null' || condition.op === 'not_null') continue;
+      if (condition.valueType === 'number' && condition.value.trim() && !isDecimal(condition.value)) {
+        return `条件「${condition.column}」填的是数字，但值 ` + condition.value + ' 不是合法数字';
       }
-      return JSON.stringify({ op: compareOp, value: scalarValue });
     }
-    if (expectKind === 3) {
-      const ms = Math.round((age ?? 0) * ageUnit * 1000);
-      return JSON.stringify({ maxAgeMs: ms });
-    }
-    return expectSql.trim() ? JSON.stringify({ expectSql: expectSql.trim() }) : '';
-  }, [age, ageUnit, compareOp, countMax, countMin, expectKind, expectSql, scalarMax, scalarMin, scalarValue]);
-
-  useEffect(() => {
-    onChangeRef.current({ checkSql: sql, expectJson });
-  }, [sql, expectJson]);
+    return null;
+  }, [conditions]);
 
   const addCondition = () => {
     setConditions((prev) => [
@@ -296,13 +344,13 @@ export function SqlCheckBuilder({
       <Alert
         type="info"
         showIcon
-        message="选表、选字段、加条件，下面自动生成只读 SQL；需要子查询或复杂表达式时切到「手写 SQL」。"
+        message="选表、选字段、加条件，点下面的按钮生成 SQL；生成后仍可在上方文本框继续手改。"
       />
       {schemaError && (
         <Alert
           type="warning"
           showIcon
-          message="读取表结构失败，可切回手写 SQL"
+          message="读取表结构失败，可以直接手写 SQL"
           description={schemaError}
         />
       )}
@@ -347,93 +395,57 @@ export function SqlCheckBuilder({
             <Typography.Text type="secondary">取值方式</Typography.Text>
             <Select style={{ width: '100%', marginTop: 4 }} value={agg} onChange={setAgg} options={AGG_OPTIONS} />
           </Col>
-          <Col span={8}>
-            <Typography.Text type="secondary">比较</Typography.Text>
-            <Select
-              style={{ width: '100%', marginTop: 4 }}
-              value={compareOp}
-              onChange={setCompareOp}
-              options={COMPARE_OPTIONS}
-            />
-          </Col>
-          <Col span={8}>
-            {compareOp === 'range' ? (
-              <>
-                <Typography.Text type="secondary">区间（含端点）</Typography.Text>
-                <Space.Compact style={{ width: '100%', marginTop: 4 }}>
-                  <InputNumber
-                    style={{ width: '50%' }}
-                    placeholder="最小"
-                    value={scalarMin}
-                    onChange={setScalarMin}
-                  />
-                  <InputNumber
-                    style={{ width: '50%' }}
-                    placeholder="最大"
-                    value={scalarMax}
-                    onChange={setScalarMax}
-                  />
-                </Space.Compact>
-              </>
-            ) : (
-              <>
-                <Typography.Text type="secondary">期望值</Typography.Text>
-                <Input
-                  style={{ marginTop: 4 }}
-                  value={scalarValue}
-                  onChange={(event) => setScalarValue(event.target.value)}
-                  placeholder="按文本比较，填 0 / true / OK"
+          {agg === 'first' && (
+            <>
+              <Col span={8}>
+                <Typography.Text type="secondary">排序字段（可留空）</Typography.Text>
+                <Select
+                  allowClear
+                  showSearch
+                  style={{ width: '100%', marginTop: 4 }}
+                  placeholder="不排序时第一行不确定"
+                  value={orderColumn || undefined}
+                  optionFilterProp="label"
+                  onChange={(value?: string) => setOrderColumn(value ?? '')}
+                  options={columnOptions}
                 />
-              </>
-            )}
-          </Col>
-        </Row>
-      )}
-
-      {expectKind === 1 && (
-        <Row gutter={12}>
-          <Col span={12}>
-            <Typography.Text type="secondary">行数下限</Typography.Text>
-            <InputNumber
-              min={0}
-              style={{ width: '100%', marginTop: 4 }}
-              value={countMin}
-              onChange={setCountMin}
-              placeholder="不填表示不限"
-            />
-          </Col>
-          <Col span={12}>
-            <Typography.Text type="secondary">行数上限</Typography.Text>
-            <InputNumber
-              min={0}
-              style={{ width: '100%', marginTop: 4 }}
-              value={countMax}
-              onChange={setCountMax}
-              placeholder="不填表示不限"
-            />
-          </Col>
+              </Col>
+              <Col span={8}>
+                <Typography.Text type="secondary">排序方向</Typography.Text>
+                <Select
+                  style={{ width: '100%', marginTop: 4 }}
+                  value={orderDirection}
+                  onChange={setOrderDirection}
+                  options={[
+                    { value: 'desc', label: '倒序（最新在前）' },
+                    { value: 'asc', label: '正序' },
+                  ]}
+                />
+              </Col>
+            </>
+          )}
         </Row>
       )}
 
       {expectKind === 3 && (
         <Row gutter={12}>
-          <Col span={10}>
-            <Typography.Text type="secondary">最大年龄</Typography.Text>
-            <InputNumber
-              min={1}
+          <Col span={12}>
+            <Typography.Text type="secondary">时间字段的存储形式</Typography.Text>
+            <Select
               style={{ width: '100%', marginTop: 4 }}
-              value={age}
-              onChange={setAge}
+              value={timeStorage}
+              onChange={setTimeStorage}
+              options={TIME_STORAGE_OPTIONS}
             />
           </Col>
-          <Col span={6}>
-            <Typography.Text type="secondary">单位</Typography.Text>
-            <Select style={{ width: '100%', marginTop: 4 }} value={ageUnit} onChange={setAgeUnit} options={AGE_UNITS} />
-          </Col>
-          <Col span={8}>
-            <Typography.Text type="secondary">含义</Typography.Text>
+          <Col span={12}>
+            <Typography.Text type="secondary">说明</Typography.Text>
             <Typography.Text style={{ display: 'block', marginTop: 10 }} type="secondary">
-              最新一条记录距今不超过这个时长
+              {timeStorage === 'timestamp'
+                ? '生成 SQL 会把数据库时间转成毫秒 epoch'
+                : timeStorage === 'epochSec'
+                  ? '判据的时间单位也要切到「秒时间戳」'
+                  : '生成 SQL 直接取数字列的最大值'}
             </Typography.Text>
           </Col>
         </Row>
@@ -504,23 +516,7 @@ export function SqlCheckBuilder({
         添加条件
       </Button>
 
-      {expectKind === 4 && (
-        <>
-          <Divider titlePlacement="start" plain style={{ margin: '4px 0' }}>
-            对比 SQL
-          </Divider>
-          <Typography.Text type="secondary">
-            另一侧要返回同样的单列文本；图形配置只负责本侧表与条件。
-          </Typography.Text>
-          <Input.TextArea
-            rows={3}
-            className="dcc-sql"
-            value={expectSql}
-            onChange={(event) => setExpectSql(event.target.value)}
-            placeholder="select code from other_table where ..."
-          />
-        </>
-      )}
+      {conditionError && <Alert type="error" showIcon message={conditionError} />}
 
       <Divider titlePlacement="start" plain style={{ margin: '4px 0' }}>
         生成结果
@@ -532,9 +528,23 @@ export function SqlCheckBuilder({
         value={sql || '（选表后生成）'}
         placeholder="选表后自动生成"
       />
-      <Typography.Text type="secondary" className="dcc-mono">
-        判据参数：{expectJson || '（无需参数）'}
-      </Typography.Text>
+      <Space>
+        <Button
+          type="primary"
+          icon={<CheckOutlined />}
+          disabled={!sql || !!conditionError}
+          onClick={() => onApply({ sql, timeFormat: timeFormatOfSql() })}
+        >
+          生成并填入 SQL
+        </Button>
+        <Typography.Text type="secondary">
+          {expectKind === 0
+            ? `最多取 ${Math.max(1, sampleLimit)} 行样本`
+            : expectKind === 3
+              ? '生成后请确认判据里的时间单位一致'
+              : '判据参数请在上面的规则区配置'}
+        </Typography.Text>
+      </Space>
     </Space>
   );
 }

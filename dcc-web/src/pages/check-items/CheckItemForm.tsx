@@ -1,37 +1,66 @@
 /**
  * # 检查项表单
  *
- * 两种配置方式，保存的都是同一条 `checkSql` + 一条 `expectJson`：
- *
- * - 图形配置：选数据源 / 表 / 字段 / 条件 / 判据，由 {@link SqlCheckBuilder}
- *   自动生成 SQL；适合日常单表查询。
- * - 手写 SQL：原样保留任意只读 SQL，适合子查询、多表 join、窗口函数。
- *
- * 编辑已有项默认手写模式，避免把运营写好的复杂 SQL 覆盖成图形模板。
+ * 「检查规则」只有一条链路：先选判据，再填参数，再写 SQL，最后可选「试跑当前
+ * 配置」。判据参数全部是结构化控件，页面不再出现 `expect_json` 输入框；图形
+ * 生成器只是写 SQL 的助手，生成结果落到同一个 SQL 文本框里，随时可以手改。
  *
  * 表单分四个 tab：基本信息 / 检查规则 / 执行调度 / 报警通知。tab 只负责导航，
  * 所有字段始终挂载，避免未访问过的 tab 不参与校验。
  */
 
-import { Alert, Col, Form, Input, InputNumber, Row, Segmented, Select, Tabs, TreeSelect } from 'antd';
+import { PlayCircleOutlined } from '@ant-design/icons';
+import {
+  Alert,
+  Button,
+  Col,
+  Collapse,
+  Descriptions,
+  Form,
+  Input,
+  InputNumber,
+  Row,
+  Select,
+  Space,
+  Tabs,
+  TreeSelect,
+  Typography,
+} from 'antd';
 import { Modal } from '../../lib/federated-overlay';
 import type { TreeSelectProps } from 'antd';
 import { useEffect, useState } from 'react';
 import type {
+  CompareOp,
   DccCheckItemInput,
   DccCheckItemModifyInput,
   DccCheckGroupTreeVo,
   DccCheckItemVo,
   DccDatasourceVo,
+  DccCheckTestVo,
   ExpectKind,
+  TimeFormat,
 } from '../../api/types';
+import { checkItemApi } from '../../api/check-item';
 import {
-  EXPECT_JSON_SAMPLE,
+  COMPARE_OP_OPTIONS,
+  EXPECT_KIND_DESC,
   EXPECT_KIND_OPTIONS,
   SEVERITY_OPTIONS,
+  TIME_FORMAT_OPTIONS,
+  VALUE_TYPE_OPTIONS,
 } from '../../dic';
+import { JsonView } from '../../components/JsonView';
+import { StatusTag } from '../../components/StatusTag';
 import { SqlCheckBuilder } from './SqlCheckBuilder';
 import { NotifyTargets } from './NotifyTargets';
+import {
+  AGE_UNITS,
+  buildExpectJson,
+  defaultRule,
+  parseExpectJson,
+  validateRule,
+  type RuleFormValues,
+} from './rule';
 
 export interface CheckItemFormValues {
   code: string;
@@ -40,7 +69,8 @@ export interface CheckItemFormValues {
   datasourceId: string;
   checkSql: string;
   expectKind: number;
-  expectJson?: string;
+  /** 结构化判据参数，提交时由 `toCheckItemInput` 统一转成 expectJson */
+  rule: RuleFormValues;
   sampleLimit: number;
   severity: number;
   intervalMs: number;
@@ -48,7 +78,6 @@ export interface CheckItemFormValues {
   remark?: string;
 }
 
-type ConfigMode = 'builder' | 'manual';
 type TabKey = 'basic' | 'rule' | 'schedule' | 'notify';
 
 /** 校验失败时把用户带回出错字段所在的 tab */
@@ -59,8 +88,8 @@ const TAB_OF_FIELD: Record<string, TabKey> = {
   groupId: 'basic',
   remark: 'basic',
   expectKind: 'rule',
+  rule: 'rule',
   checkSql: 'rule',
-  expectJson: 'rule',
   sampleLimit: 'rule',
   severity: 'notify',
   intervalMs: 'schedule',
@@ -88,7 +117,7 @@ export function toCheckItemInput(
     datasourceId: values.datasourceId.trim(),
     checkSql: values.checkSql.trim(),
     expectKind: values.expectKind as DccCheckItemInput['expectKind'],
-    expectJson: values.expectJson?.trim() || null,
+    expectJson: buildExpectJson(values.expectKind as ExpectKind, values.rule),
     sampleLimit: values.sampleLimit,
     severity: values.severity as DccCheckItemInput['severity'],
     intervalMs: String(values.intervalMs),
@@ -122,13 +151,19 @@ export function CheckItemFormModal({
   onSubmit: (values: CheckItemFormValues) => void;
 }) {
   const [form] = Form.useForm<CheckItemFormValues>();
-  const [mode, setMode] = useState<ConfigMode>('builder');
   const [activeTab, setActiveTab] = useState<TabKey>('basic');
+  const [ruleError, setRuleError] = useState<string | null>(null);
+  const [parseError, setParseError] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<DccCheckTestVo | null>(null);
+  const [testing, setTesting] = useState(false);
   const tickSec = Math.max(1, Math.round(tickMs / 1000));
 
   const datasourceId = Form.useWatch('datasourceId', form);
   const expectKind = Form.useWatch('expectKind', form) as ExpectKind | undefined;
   const severity = Form.useWatch('severity', form) as number | undefined;
+  const scalarOp = Form.useWatch(['rule', 'scalarOp'], form) as CompareOp | undefined;
+  const timeFormat = Form.useWatch(['rule', 'timeFormat'], form) as TimeFormat | undefined;
+  const sampleLimit = Form.useWatch('sampleLimit', form) as number | undefined;
 
   const datasourceOptions = datasources.map((datasource) => ({
     value: datasource.id,
@@ -140,47 +175,105 @@ export function CheckItemFormModal({
   // 不用 afterOpenChange：弹窗动画被节流时它会迟迟不触发，表单就带着空值显示。
   useEffect(() => {
     if (!open) return;
-    setMode(editing ? 'manual' : 'builder');
     setActiveTab('basic');
-    form.setFieldsValue(
-      editing
-        ? {
-            code: editing.code,
-            name: editing.name,
-            groupId: editing.groupId ?? null,
-            datasourceId: editing.datasourceId,
-            checkSql: editing.checkSql,
-            expectKind: editing.expectKind,
-            expectJson: editing.expectJson ?? '',
-            sampleLimit: editing.sampleLimit,
-            severity: editing.severity,
-            intervalMs: Number(editing.intervalMs),
-            timeoutMs: Number(editing.timeoutMs),
-            remark: editing.remark ?? '',
-          }
-        : {
-            code: '',
-            name: '',
-            groupId: null,
-            datasourceId: datasources[0]?.id ?? '',
-            checkSql: '',
-            expectKind: 0,
-            expectJson: '',
-            sampleLimit: 20,
-            severity: 2,
-            intervalMs: tickMs * 10,
-            timeoutMs: 10000,
-            remark: '',
-          },
-    );
+    setRuleError(null);
+    setParseError(null);
+    setTestResult(null);
+    if (editing) {
+      const parsed = parseExpectJson(editing.expectKind, editing.expectJson);
+      setParseError(parsed.error ?? null);
+      form.setFieldsValue({
+        code: editing.code,
+        name: editing.name,
+        groupId: editing.groupId ?? null,
+        datasourceId: editing.datasourceId,
+        checkSql: editing.checkSql,
+        expectKind: editing.expectKind,
+        rule: parsed.rule,
+        sampleLimit: editing.sampleLimit,
+        severity: editing.severity,
+        intervalMs: Number(editing.intervalMs),
+        timeoutMs: Number(editing.timeoutMs),
+        remark: editing.remark ?? '',
+      });
+    } else {
+      form.setFieldsValue({
+        code: '',
+        name: '',
+        groupId: null,
+        datasourceId: datasources[0]?.id ?? '',
+        checkSql: '',
+        expectKind: 0,
+        rule: defaultRule(0),
+        sampleLimit: 20,
+        severity: 2,
+        intervalMs: tickMs * 10,
+        timeoutMs: 10000,
+        remark: '',
+      });
+    }
     // 只在打开/切换编辑对象时初始化，数据源异步加载不应该覆盖用户正在填的内容
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing, tickMs, form]);
 
+  const changeKind = (kind: ExpectKind) => {
+    form.setFieldValue('rule', defaultRule(kind));
+    setRuleError(null);
+    setTestResult(null);
+  };
+
+  const finish = (values: CheckItemFormValues) => {
+    const error = validateRule(values.expectKind as ExpectKind, values.rule);
+    if (error) {
+      setRuleError(error);
+      setActiveTab('rule');
+      return;
+    }
+    setRuleError(null);
+    onSubmit(values);
+  };
+
+  const runDraftTest = async () => {
+    const values = form.getFieldsValue();
+    const kind = (values.expectKind ?? 0) as ExpectKind;
+    if (!values.datasourceId) {
+      setActiveTab('basic');
+      setRuleError('先在「基本信息」选择数据源');
+      return;
+    }
+    if (!values.checkSql?.trim()) {
+      setRuleError('先填写检查 SQL');
+      return;
+    }
+    const error = validateRule(kind, values.rule);
+    if (error) {
+      setRuleError(error);
+      return;
+    }
+    setRuleError(null);
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const result = await checkItemApi.testDraft({
+        datasourceId: values.datasourceId,
+        checkSql: values.checkSql.trim(),
+        expectKind: kind,
+        expectJson: buildExpectJson(kind, values.rule ?? {}),
+        sampleLimit: values.sampleLimit ?? 20,
+        timeoutMs: Number(values.timeoutMs ?? 10000),
+      });
+      setTestResult(result);
+    } catch (err) {
+      setRuleError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTesting(false);
+    }
+  };
+
   return (
     <Modal
       open={open}
-      width={880}
+      width={920}
       title={editing ? `编辑检查项 · ${editing.name}` : '新增检查项'}
       okText="保存"
       confirmLoading={submitting}
@@ -191,10 +284,11 @@ export function CheckItemFormModal({
       <Form
         form={form}
         layout="vertical"
-        onFinish={onSubmit}
+        onFinish={finish}
         onFinishFailed={({ errorFields }) => {
           const first = errorFields[0]?.name;
-          const tab = TAB_OF_FIELD[String(first?.[0] ?? '')];
+          const key = String(Array.isArray(first) ? first[0] : (first ?? ''));
+          const tab = TAB_OF_FIELD[key];
           if (!tab) return;
           setActiveTab(tab);
           // 等 tab 切过去再滚动，否则隐藏字段滚不动
@@ -204,24 +298,6 @@ export function CheckItemFormModal({
         }}
         requiredMark="optional"
       >
-        <Form.Item name="checkSql" hidden rules={[{ required: true, message: '必须是单条 SELECT / WITH' }]}>
-          <Input />
-        </Form.Item>
-        <Form.Item
-          name="expectJson"
-          hidden
-          rules={[
-            {
-              validator: () =>
-                expectKind === 4 && !String(form.getFieldValue('expectJson') ?? '').trim()
-                  ? Promise.reject(new Error('结果集一致需要填写对比 SQL'))
-                  : Promise.resolve(),
-            },
-          ]}
-        >
-          <Input />
-        </Form.Item>
-
         <Tabs
           activeKey={activeTab}
           onChange={(key) => setActiveTab(key as TabKey)}
@@ -271,7 +347,11 @@ export function CheckItemFormModal({
               </Form.Item>
             </Col>
           </Row>
-          <Form.Item name="datasourceId" label="数据源" rules={[{ required: true, message: '先建数据源' }]}>
+          <Form.Item
+            name="datasourceId"
+            label="数据源"
+            rules={[{ required: true, message: '先建数据源' }]}
+          >
             <Select showSearch options={datasourceOptions} placeholder="选择只读数据源" />
           </Form.Item>
 
@@ -281,70 +361,263 @@ export function CheckItemFormModal({
         </div>
 
         <div hidden={activeTab !== 'rule'}>
-          <Form.Item label="配置方式">
-            <Segmented<ConfigMode>
-              value={mode}
-              onChange={(value) => setMode(value)}
-              options={[
-                { value: 'builder', label: '图形配置' },
-                { value: 'manual', label: '手写 SQL' },
-              ]}
+          {parseError && (
+            <Alert
+              type="warning"
+              showIcon
+              className="dcc-form-note"
+              message="原判据参数无法识别"
+              description={`${parseError}。下面显示的是默认值，保存后会按新配置覆盖。`}
             />
-          </Form.Item>
+          )}
 
-          <Form.Item name="expectKind" label="判据" rules={[{ required: true }]}>
+          <Form.Item name="expectKind" label="检查方式" rules={[{ required: true }]}>
             <Select
               options={EXPECT_KIND_OPTIONS}
-              onChange={(value: number) => {
-                // 手写模式才补 JSON 示例；图形模式由 builder 生成，不覆盖
-                if (mode === 'manual' && !form.getFieldValue('expectJson')) {
-                  form.setFieldValue('expectJson', EXPECT_JSON_SAMPLE[value as 0 | 1 | 2 | 3 | 4]);
-                }
-              }}
+              onChange={(value: number) => changeKind(value as ExpectKind)}
             />
           </Form.Item>
-
-          {mode === 'builder' ? (
-            <SqlCheckBuilder
-              datasources={datasources}
-              datasourceId={datasourceId ?? ''}
-              expectKind={expectKind ?? 0}
-              onChange={({ checkSql, expectJson }) => {
-                form.setFieldsValue({ checkSql, expectJson });
-              }}
+          {expectKind !== undefined && (
+            <Alert
+              type="info"
+              showIcon
+              className="dcc-form-note"
+              message="SQL 结果要求"
+              description={EXPECT_KIND_DESC[expectKind]}
             />
-          ) : (
-            <>
-              <Form.Item
-                name="checkSql"
-                label="检查 SQL"
-                rules={[{ required: true, message: '必须是单条 SELECT / WITH' }]}
-                extra="第一列要能按文本读取：PG 用 ::text，MySQL 用 CAST(x AS CHAR)"
-              >
-                <Input.TextArea
-                  rows={10}
-                  className="dcc-sql"
-                  placeholder="select id, code from orders where status is null"
-                />
-              </Form.Item>
-              <Form.Item
-                name="expectJson"
-                label="判据参数（JSON）"
-                extra='如 {"min":0,"max":5} / {"maxAgeMs":300000} / {"expectSql":"select ..."}'
-              >
-                <Input.TextArea rows={3} className="dcc-mono" />
-              </Form.Item>
-            </>
+          )}
+
+          {expectKind === 1 && (
+            <Row gutter={12}>
+              <Col span={12}>
+                <Form.Item
+                  name={['rule', 'countMin']}
+                  label="结果计数下限（含）"
+                  extra="不填表示不限；0 表示允许 0 行"
+                >
+                  <InputNumber min={0} precision={0} style={{ width: '100%' }} placeholder="不填表示不限" />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item
+                  name={['rule', 'countMax']}
+                  label="结果计数上限（含）"
+                  extra="不填表示不限；宁可多报也别配成永不触发"
+                >
+                  <InputNumber min={0} precision={0} style={{ width: '100%' }} placeholder="不填表示不限" />
+                </Form.Item>
+              </Col>
+            </Row>
+          )}
+
+          {expectKind === 2 && (
+            <Row gutter={12}>
+              <Col span={8}>
+                <Form.Item name={['rule', 'scalarOp']} label="比较方式">
+                  <Select
+                    options={COMPARE_OP_OPTIONS}
+                    onChange={(value: CompareOp) => {
+                      if (value !== 'eq' && value !== 'ne') {
+                        form.setFieldValue(['rule', 'scalarValueType'], 'number');
+                      }
+                      setRuleError(null);
+                    }}
+                  />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item
+                  name={['rule', 'scalarValueType']}
+                  label="比较类型"
+                  extra="大于/小于/区间只能按数字比较"
+                >
+                  <Select
+                    options={VALUE_TYPE_OPTIONS}
+                    disabled={scalarOp !== undefined && scalarOp !== 'eq' && scalarOp !== 'ne'}
+                  />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                {scalarOp === 'between' ? (
+                  <Form.Item label="区间边界（含端点）" required>
+                    <Space.Compact style={{ width: '100%' }}>
+                      <Form.Item name={['rule', 'scalarMin']} noStyle>
+                        <Input placeholder="最小" />
+                      </Form.Item>
+                      <Form.Item name={['rule', 'scalarMax']} noStyle>
+                        <Input placeholder="最大" />
+                      </Form.Item>
+                    </Space.Compact>
+                  </Form.Item>
+                ) : (
+                  <Form.Item name={['rule', 'scalarValue']} label="期望值">
+                    <Input placeholder={scalarOp === 'eq' ? '如 0 / true / OK' : '如中间状态'} />
+                  </Form.Item>
+                )}
+              </Col>
+            </Row>
+          )}
+
+          {expectKind === 3 && (
+            <Row gutter={12}>
+              <Col span={8}>
+                <Form.Item
+                  name={['rule', 'maxAge']}
+                  label="最大年龄"
+                  rules={[{ required: true, message: '必须大于 0' }]}
+                  extra="最新一条记录距现在超过这个时长就判异常"
+                >
+                  <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item name={['rule', 'maxAgeUnit']} label="年龄单位">
+                  <Select options={AGE_UNITS} />
+                </Form.Item>
+              </Col>
+              <Col span={8}>
+                <Form.Item
+                  name={['rule', 'timeFormat']}
+                  label="SQL 返回的时间单位"
+                  extra="图形生成会按所选形式生成 SQL；手写时也必须一致"
+                >
+                  <Select options={TIME_FORMAT_OPTIONS} />
+                </Form.Item>
+              </Col>
+            </Row>
+          )}
+
+          {expectKind === 4 && (
+            <Form.Item
+              name={['rule', 'expectSql']}
+              label="对比 SQL"
+              rules={[{ required: true, message: '必须填写对比 SQL' }]}
+              extra="返回一列 key（文本）；两侧按集合比较，缺失和多余都算异常"
+            >
+              <Input.TextArea rows={4} className="dcc-sql" placeholder="select code from other_table where ..." />
+            </Form.Item>
+          )}
+
+          {expectKind === 0 && (
+            <Alert
+              type="success"
+              showIcon
+              className="dcc-form-note"
+              message="不需要判据参数"
+              description="SQL 返回的每一行都视为异常数据；请只查异常行，样本就是这些行。"
+            />
           )}
 
           <Form.Item
             name="sampleLimit"
             label="样本行数上限"
             rules={[{ required: true }]}
-            extra="命中后最多保留多少行写进报警的 sample 字段，只影响报警可读性，不参与判据判断；默认 20，最大 200。"
+            extra="命中后最多保留多少行写进报警的 sample 字段；图形生成「不应存在」时也作为 SQL 的 limit。只影响样本数量，不改变判据状态；默认 20，最大 200。"
           >
-            <InputNumber min={1} max={200} style={{ width: '100%' }} />
+            <InputNumber min={1} max={200} precision={0} style={{ width: '100%' }} />
           </Form.Item>
+
+          <Form.Item
+            name="checkSql"
+            label="检查 SQL"
+            rules={[{ required: true, message: '必须是单条 SELECT / WITH' }]}
+            extra="第一列要能按文本读取：PG 用 ::text，MySQL 用 CAST(x AS CHAR)；不应存在的判据不要求第一列是文本。"
+          >
+            <Input.TextArea
+              rows={9}
+              className="dcc-sql"
+              placeholder="select id, code from orders where status is null"
+            />
+          </Form.Item>
+
+          <Collapse
+            size="small"
+            destroyOnHidden
+            items={[
+              {
+                key: 'builder',
+                label: '用图形方式生成 SQL（可选，会覆盖上面的 SQL）',
+                children: (
+                  <SqlCheckBuilder
+                    datasources={datasources}
+                    datasourceId={datasourceId ?? ''}
+                    expectKind={(expectKind ?? 0) as ExpectKind}
+                    timeFormat={timeFormat}
+                    sampleLimit={sampleLimit ?? 20}
+                    onApply={({ sql, timeFormat: nextFormat }) => {
+                      form.setFieldValue('checkSql', sql);
+                      if (nextFormat) form.setFieldValue(['rule', 'timeFormat'], nextFormat);
+                      setTestResult(null);
+                    }}
+                  />
+                ),
+              },
+            ]}
+          />
+
+          {ruleError && (
+            <Alert
+              type="error"
+              showIcon
+              className="dcc-form-note"
+              message="检查规则还差一步"
+              description={ruleError}
+            />
+          )}
+
+          <Space wrap>
+            <Button icon={<PlayCircleOutlined />} loading={testing} onClick={() => void runDraftTest()}>
+              试跑当前配置
+            </Button>
+            <Typography.Text type="secondary">
+              不落库、不改状态、不报警，先确认 SQL 和判据的实际结果
+            </Typography.Text>
+          </Space>
+
+          {testResult && (
+            <Descriptions
+              column={2}
+              size="small"
+              bordered
+              style={{ marginTop: 12 }}
+              items={[
+                {
+                  key: 'status',
+                  label: '判定结果',
+                  span: 2,
+                  children: <StatusTag status={testResult.status} />,
+                },
+                { key: 'rows', label: 'SQL 结果行数', children: testResult.rowCount },
+                { key: 'cost', label: '耗时', children: `${testResult.durationMs}ms` },
+                {
+                  key: 'actual',
+                  label: '实测值',
+                  span: 2,
+                  children: <JsonView text={testResult.actualJson} />,
+                },
+                ...(testResult.sampleJson
+                  ? [
+                      {
+                        key: 'sample',
+                        label: '样本',
+                        span: 2,
+                        children: <JsonView text={testResult.sampleJson} />,
+                      },
+                    ]
+                  : []),
+                ...(testResult.errorMsg
+                  ? [
+                      {
+                        key: 'error',
+                        label: '错误',
+                        span: 2,
+                        children: <Typography.Text type="danger">{testResult.errorMsg}</Typography.Text>,
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          )}
         </div>
 
         <div hidden={activeTab !== 'schedule'}>

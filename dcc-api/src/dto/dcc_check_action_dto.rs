@@ -2,6 +2,7 @@
 //!
 //! 不是实体 CRUD 的载体：立即执行、试跑、静默三个动作各一份。
 
+use crate::dic::ExpectKind;
 use robotech::api::U64;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -26,6 +27,33 @@ pub struct DccCheckRunDto {
 pub struct DccCheckTestDto {
     /// 检查项 ID
     pub id: U64,
+}
+
+/// # 试跑未保存的草稿
+///
+/// 界面上的「试跑当前配置」用这份报文：SQL / 判据 / 超时都可以是正在编辑的值，
+/// 不落库、不改状态、不报警。保存前先看到判据结果，避免「先存一条坏规则，
+/// 等扫描报错再回来改」。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DccCheckTestDraftDto {
+    /// 数据源 ID
+    pub datasource_id: U64,
+    /// 检查 SQL（只允许单条 SELECT / WITH）
+    /// @len 1..=20000
+    pub check_sql: String,
+    /// 判据类型
+    pub expect_kind: ExpectKind,
+    /// 判据参数（JSON，按判据类型校验；exists-none 可留空）
+    /// @len 0..=4000
+    pub expect_json: Option<String>,
+    /// 样本行数上限
+    /// @range 1..=200
+    pub sample_limit: i32,
+    /// 单次执行超时（毫秒）
+    /// @unit ms
+    /// @range 100..=60000
+    pub timeout_ms: u64,
 }
 
 /// # 测试数据源连接

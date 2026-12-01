@@ -39,24 +39,35 @@ dcc/
 
 ## 五类判据
 
-参数都在 `dcc_check_item.expect_json`：
+一节判据 = 一条只读 SQL + 一份**强类型参数**。参数存在 `dcc_check_item.expect_json`，但保存时由服务端
+`ExpectRule` 解析、校验并回写规范 JSON：字段拼错、缺必填项、类型不匹配都会直接 400，不会落库后
+再出现「配了但永远不报警 / 永远报警」。
 
-| 判据 | SQL 形态 | 参数 |
+| 判据 | SQL 结果要求 | 参数 |
 |---|---|---|
-| `exists-none` | 返回「坏行」，0 行正常 | 无 |
-| `count-range` | 一行一列计数 | `{"min":0,"max":5}` |
-| `scalar` | 一行一列文本 | `{"op":"eq","value":"1"}` 或 `{"min":10,"max":20}` |
-| `freshness` | 一行一列毫秒时间戳 | `{"maxAgeMs":300000}` |
+| `exists-none` | 返回异常明细行，0 行正常；**不要求第一列是文本** | 无 |
+| `count-range` | 一行一列整数计数 | `{"min":0,"max":5}`，至少一个边界 |
+| `scalar` | 一行一列值 | `{"op":"eq","value":"1","valueType":"text"}`；`op` 支持 `eq/ne/gt/gte/lt/lte/between` |
+| `freshness` | 一行一列 epoch 时间；无行或聚合结果为 NULL 都判「数据断流」 | `{"maxAgeMs":300000,"timeFormat":"epochMs"}`；`timeFormat` 可选 `epochMs/epochSec` |
 | `rowset-match` | 一行一列 key 集合 | `{"expectSql":"SELECT ..."}` |
 
-约定：SQL 第一列必须能按文本读取（PG 用 `::text`，MySQL 用 `CAST(... AS CHAR)`）。`sqlx::Any` 不做跨库类型推断，复杂类型一律显式转换。
+`scalar` 的比较类型只有两种：`text`（去首尾空白后字符串比较）和 `number`（十进制精确比较，不经过
+`f64`，金额和长整数不会在阈值附近误判）。`gt/gte/lt/lte/between` 只能按数字比较，`eq/ne` 两种都行。
+历史写法 `{"min":10,"max":20}` 仍可解析，保存时会规范成 `{"op":"between","min":"10","max":"20","valueType":"number"}`。
 
-### 界面上的两种配置方式
+约定：需要取值的判据（`count-range` / `scalar` / `freshness` / `rowset-match`）第一列会被自动读取为文本、
+整数、小数或布尔；金额等高精度值仍建议显式转文本（PG 用 `::text`，MySQL 用 `CAST(... AS CHAR)`）。
+`exists-none` 只看有没有行，第一列是什么类型都不影响判定。除 `exists-none` 外，SQL 必须严格返回一行一列；
+多行、多列都会判「执行失败」并给出实际行/列数，不会悄悄只看第一行。
 
-检查项弹窗提供「图形配置 / 手写 SQL」二选一，保存结果完全等价：
+### 检查规则怎么配
 
-- **图形配置**：选数据源 → 表 → 字段 → 简单 AND 条件 → 判据，自动生成 `checkSql` 和 `expectJson`，下方只读预览；适合日常单表巡检；
-- **手写 SQL**：保留任意只读 SQL，适合子查询、多表 join、窗口函数；编辑已有项默认落在这里，避免覆盖运营写好的复杂 SQL。
+页面只有一条链路：**选判据 → 填参数 → 写 SQL →（可选）试跑**。
+
+- 判据参数不再手写 JSON：每种判据渲染自己的控件（计数上下限、比较方式、最大年龄、对比 SQL），保存时由前端拼成规范 JSON，服务端再校验；
+- 检查 SQL 始终可见、可手改；「用图形方式生成 SQL」是可选的助手，选数据源 → 表 → 字段 → 简单 AND 条件 → 点「生成并填入 SQL」才会覆盖文本框，不会在编辑已有项时悄悄替换运营写好的 SQL；
+- 保存前可以点「试跑当前配置」：`POST /dcc/check-item/test-draft` 用正在编辑的 SQL / 判据 / 超时执行一次，不落库、不改状态、不报警，先看到实际值、样本与判定结果；
+- 新鲜度的「SQL 返回的时间单位」必须与 SQL 一致：图形生成会把数据库 `timestamp` 列转成毫秒或秒 epoch，也可以直接读 `bigint` 毫秒 / 秒时间戳，生成时同步判据的 `timeFormat`。
 
 表单按「基本信息 / 检查规则 / 执行调度 / 报警通知」四个 tab 分区；`code` 是报警指纹（`checkCode`），同一编码在报警中心只保留一条进行中的报警，所以编辑时锁定，不会随名称一起改。
 
@@ -64,7 +75,7 @@ dcc/
 
 检查项不保存负责人和接收人：接收人属于 msg 的消息中心，dcc 只上报报警事件。检查项页的「报警通知」直接调 msg-svr 的消息目标接口，读写的是同一份数据；同一严重程度（以及固定严重的执行失败）共用一组目标。`enabled` 是检查项自己的总开关，只在列表操作列切换（关掉后不扫描也不再续报），不放进新增/编辑表单；只想临时不通知用「静默」。
 
-图形模式通过 `POST /dcc/datasource/schema` 读取 `information_schema` / `sqlite_master` 得到表和字段：PG 排除系统 schema，MySQL/MariaDB 只看当前库，SQLite 逐表读 `pragma_table_info`。标识符引用、文本转换、freshness 的 epoch 毫秒表达式都按数据库类型生成，字符串字面量做单引号转义。
+图形生成通过 `POST /dcc/datasource/schema` 读取 `information_schema` / `sqlite_master` 得到表和字段：PG 排除系统 schema，MySQL/MariaDB 只看当前库，SQLite 逐表读 `pragma_table_info`。标识符引用、文本转换、freshness 的 epoch 表达式都按数据库类型生成，字符串字面量做单引号转义。
 
 只读校验在保存前做：必须以 `select` / `with` 开头，拒绝写语句、`for update`、`into outfile`、`load data` 等；随后对目标库执行一次 `EXPLAIN <sql>` 做语法预检——方言与厂商语法由数据库自己判断，不真正执行查询。数据源暂时连不上时跳过预检并告警，不阻塞规则保存；执行仍用只读账号 + 单次超时，超时直接 abort 查询任务。
 
@@ -90,7 +101,8 @@ dcc/
 | `POST /dcc/datasource/test-connection` | 用已保存的连接串试连 |
 | `POST /dcc/datasource/schema` | 读取数据源的表与字段，供检查项图形化配置 |
 | `POST /dcc/check-item/run` | 立即执行一次 |
-| `POST /dcc/check-item/test` | 试跑：只返回判据结果，不落库、不报警 |
+| `POST /dcc/check-item/test` | 试跑已保存项：只返回判据结果，不落库、不报警 |
+| `POST /dcc/check-item/test-draft` | 试跑未保存的草稿：SQL / 判据 / 超时都可以是正在编辑的值 |
 | `POST /dcc/check-item/silence` | 设置静默截止时间 |
 | `GET /dcc/check-item/groups` | 返回已有的非空分组名，供列表 tab 和表单候选 |
 | `GET /dcc/check-item/scan-config` | 返回 jobx 计划名、执行器和实际 tick，供前端限制周期 |
@@ -135,7 +147,7 @@ cargo check -p dcc-api-client
 ## 已知边界
 
 - 只支持「一条 SQL 的结果」类判据；跨表关联请写进 SQL，不要指望服务端拼；
-- 图形配置只覆盖单表 + 简单 AND 条件；`rowset-match` 的对比 SQL 仍需手写，双表两边条件尚未图形化；
+- 图形生成只覆盖单表 + 简单 AND 条件；`rowset-match` 的对比 SQL 仍需手写，双表两边条件尚未图形化；
 - 不支持修复 / 回写，只读账号即可；
 - 运行记录默认保留 7 天，按 `history_retention_days` 清理；
 - 数据库类型限 sqlx 0.9 还在维护的 PostgreSQL / MySQL / MariaDB / SQLite；SQL Server 驱动已从 sqlx 移除，暂不支持；

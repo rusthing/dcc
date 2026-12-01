@@ -4,7 +4,15 @@
  * 页面里不要各写一份 switch。
  */
 
-import type { CheckSeverity, CheckStatus, DatasourceKind, ExpectKind } from '../api/types';
+import type {
+  CheckSeverity,
+  CheckStatus,
+  CompareOp,
+  DatasourceKind,
+  ExpectKind,
+  TimeFormat,
+  ValueType,
+} from '../api/types';
 
 /** 字典的 key 是数字，但 `Object.keys` 返回字符串；统一转回数字，避免 Select 显示原值 */
 function numericOptions<T extends number>(label: Record<T, string>): { value: T; label: string }[] {
@@ -26,21 +34,58 @@ export const DATASOURCE_KIND_OPTIONS = numericOptions(DATASOURCE_KIND_LABEL);
 export const EXPECT_KIND_LABEL: Record<ExpectKind, string> = {
   0: '不应存在',
   1: '计数区间',
-  2: '单值比对',
+  2: '单值比较',
   3: '数据新鲜度',
   4: '结果集一致',
 };
 
 export const EXPECT_KIND_OPTIONS = numericOptions(EXPECT_KIND_LABEL);
 
-/** 判据参数示例：选中判据后直接填进 JSON 输入框，减少手写错误 */
-export const EXPECT_JSON_SAMPLE: Record<ExpectKind, string> = {
-  0: '{}',
-  1: '{"min":0,"max":5}',
-  2: '{"op":"eq","value":"1"}',
-  3: '{"maxAgeMs":300000}',
-  4: '{"expectSql":"select code from ..."}',
+/** 每种判据的「一句话语义 + SQL 结果契约」：界面直接展示，免得用户背文档 */
+export const EXPECT_KIND_DESC: Record<ExpectKind, string> = {
+  0: 'SQL 只查异常数据：返回 0 行判为正常，有行即异常；报警样本就是这些行，不需要第一列是文本。',
+  1: 'SQL 必须返回一行一列的整数计数（例如 select count(*) ...）；按区间判断，至少填一个边界。',
+  2: 'SQL 必须返回一行一列的值；第一列按文本或十进制数字与期望值比较，复杂类型请在 SQL 里显式转文本。',
+  3: 'SQL 必须返回一行一列的 epoch 时间；最新一条距今不超过阈值。没有返回行或聚合结果为 NULL，都按「数据断流」判异常。',
+  4: '两条 SQL 各返回一列 key（文本），按集合比较；缺失、多余都算异常。对比 SQL 填在下面。',
 };
+
+/** 单值比较操作符 */
+export const COMPARE_OP_LABEL: Record<CompareOp, string> = {
+  eq: '等于',
+  ne: '不等于',
+  gt: '大于',
+  gte: '大于等于',
+  lt: '小于',
+  lte: '小于等于',
+  between: '区间',
+};
+
+export const COMPARE_OP_OPTIONS: { value: CompareOp; label: string }[] = (
+  Object.keys(COMPARE_OP_LABEL) as CompareOp[]
+).map((value) => ({ value, label: COMPARE_OP_LABEL[value] }));
+
+/** 比较值类型 */
+export const VALUE_TYPE_LABEL: Record<ValueType, string> = {
+  text: '文本',
+  number: '数字',
+};
+
+export const VALUE_TYPE_OPTIONS: { value: ValueType; label: string }[] = [
+  { value: 'text', label: VALUE_TYPE_LABEL.text },
+  { value: 'number', label: VALUE_TYPE_LABEL.number },
+];
+
+/** 新鲜度的时间单位 */
+export const TIME_FORMAT_LABEL: Record<TimeFormat, string> = {
+  epochMs: '毫秒时间戳',
+  epochSec: '秒时间戳',
+};
+
+export const TIME_FORMAT_OPTIONS: { value: TimeFormat; label: string }[] = [
+  { value: 'epochMs', label: TIME_FORMAT_LABEL.epochMs },
+  { value: 'epochSec', label: TIME_FORMAT_LABEL.epochSec },
+];
 
 export const SEVERITY_LABEL: Record<CheckSeverity, string> = {
   0: '一般',

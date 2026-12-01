@@ -27,6 +27,7 @@ use robotech::macros::api_doc;
     search_page_ex,
     run_now,
     test,
+    test_draft,
     silence,
     overview,
     page_by_group,

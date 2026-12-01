@@ -1,23 +1,25 @@
 //! # 判据求值
 //!
-//! 五种判据都只吃**只读 SQL 的结果行**。约定第一列能按文本读取：
-//! PG 用 `::text`、MySQL 用 `CAST(x AS CHAR)`、SQLite 天然文本。`Any` 驱动不做
-//! 跨库类型推断，这条约定让五类判据共用一套取值逻辑。
+//! 判据参数先由 [`crate::dic::ExpectRule`] 解析成强类型对象，再对 SQL 结果行
+//! 求值。这里不再使用「取不到参数就用默认值」的兜底：缺参、类型不匹配、字段
+//! 拼错都应在保存时被拒绝；运行期遇到历史脏配置会明确落为「执行失败」，而不是
+//! 静默判成正常。
 //!
-//! 判据参数在 `dcc_check_item.expect_json` 里：
+//! 各判据的 SQL 结果契约：
 //!
-//! ```json
-//! {"min": 0, "max": 5}                    // count-range
-//! {"op": "eq", "value": "1"}              // scalar 相等
-//! {"min": 10, "max": 20}                  // scalar 区间
-//! {"maxAgeMs": 300000}                    // freshness
-//! {"expectSql": "SELECT code FROM ..."}   // rowset-match 的另一条 SQL
-//! ```
+//! - `exists_none`：返回异常明细行，0 行正常；不要求第一列是文本
+//! - `count_range`：严格一行一列整数计数
+//! - `scalar`：严格一行一列值；比较时再按文本 / 十进制数字解释
+//! - `freshness`：严格一行一列 epoch 时间；0 行或结果为 NULL 都按「数据断流」判异常
+//! - `rowset_match`：两条 SQL 各返回一列 key，按集合比较
+//!
+//! 除 `exists_none` 外，多行或多列都直接判执行失败并给出行/列数，避免「悄悄
+//! 只看第一行」造成一条永远正常的假规则。
 
-use crate::dic::CheckStatus;
+use crate::dic::{CheckStatus, ExpectKind, ExpectRule, TimeFormat};
 use crate::mo::dcc_check_item::Model as ItemModel;
-use serde_json::{Value, json};
-use sqlx::{Any, Column, Row};
+use serde_json::json;
+use sqlx::{Column, Row};
 use std::collections::HashSet;
 
 /// 一次判据求值的结果
@@ -43,22 +45,27 @@ impl EvalOutcome {
     }
 }
 
-/// # 求值 4 类「单结果集」判据
-///
-/// `rowset_match` 需要第二条 SQL，走 [`eval_rowset`]，这里会返回错误提示。
-///
-/// ## 参数
-/// * `item` - 检查项行（读 `expect_kind` / `expect_json` / `sample_limit`）
-/// * `rows` - 检查 SQL 的结果行
-/// * `now_ms` - 当前时间，只给 freshness 用（服务器时钟，不用客户端）
-pub fn eval(item: &ItemModel, rows: &[sqlx::any::AnyRow], now_ms: u64) -> anyhow::Result<EvalOutcome> {
-    let kind = crate::dic::ExpectKind::from_i16(item.expect_kind)
+/// # 从检查项行解析判据
+pub fn rule_of_item(item: &ItemModel) -> anyhow::Result<ExpectRule> {
+    let kind = ExpectKind::from_i16(item.expect_kind)
         .ok_or_else(|| anyhow::anyhow!("未知判据类型: {}", item.expect_kind))?;
-    let sample_limit = usize::try_from(item.sample_limit.max(1)).unwrap_or(20);
+    ExpectRule::parse(kind, item.expect_json.as_deref())
+        .map_err(|error| anyhow::anyhow!("判据参数无效：{error}"))
+}
+
+/// # 按已解析的规则求值
+///
+/// 扫描与试跑共用这一份判定逻辑，避免「试跑正常、定时扫描却判错」的漂移。
+pub fn eval_rule(
+    rule: &ExpectRule,
+    rows: &[sqlx::any::AnyRow],
+    now_ms: u64,
+    sample_limit: usize,
+) -> anyhow::Result<EvalOutcome> {
     let row_count = i64::try_from(rows.len()).unwrap_or(i64::MAX);
 
-    match kind {
-        crate::dic::ExpectKind::ExistsNone => {
+    match rule {
+        ExpectRule::ExistsNone => {
             let status = if rows.is_empty() {
                 CheckStatus::Normal
             } else {
@@ -66,98 +73,96 @@ pub fn eval(item: &ItemModel, rows: &[sqlx::any::AnyRow], now_ms: u64) -> anyhow
             };
             Ok(EvalOutcome {
                 status,
-                actual_json: json!({"rowCount": row_count}).to_string(),
+                actual_json: json!({ "rowCount": row_count }).to_string(),
                 sample_json: sample(rows, sample_limit),
                 row_count,
                 error: None,
             })
         }
-        crate::dic::ExpectKind::CountRange => {
-            let value = first_i64(rows)?;
-            let params = params_of(item)?;
-            let min = params.get("min").and_then(Value::as_i64);
-            let max = params.get("max").and_then(Value::as_i64);
-            let breached = min.is_some_and(|m| value < m) || max.is_some_and(|m| value > m);
+        ExpectRule::CountRange { min, max } => {
+            let value = first_i64(rows, "计数区间")?;
+            let breached = min.is_some_and(|min| value < min) || max.is_some_and(|max| value > max);
             Ok(EvalOutcome {
                 status: if breached {
                     CheckStatus::Breached
                 } else {
                     CheckStatus::Normal
                 },
-                actual_json: json!({"value": value, "min": min, "max": max}).to_string(),
+                actual_json: json!({
+                    "value": value,
+                    "min": min,
+                    "max": max,
+                    // 报警模板用 rowCount 展示「实际数量」；count-range 的实际数量
+                    // 是 SQL 返回的计数，不是结果集行数（结果集永远只有 1 行）
+                    "rowCount": value,
+                })
+                .to_string(),
                 sample_json: None,
                 row_count,
                 error: None,
             })
         }
-        crate::dic::ExpectKind::Scalar => {
-            let raw = first_text(rows)?;
-            let params = params_of(item)?;
-            let op = params.get("op").and_then(Value::as_str).unwrap_or("eq");
-            let expected = params.get("value").and_then(Value::as_str).unwrap_or_default();
-            // 区间形态：{"min":..,"max":..}，与相等/不等形态互斥；给了 min/max 就以
-            // 区间为准（数值按 i64 比较，非数值参数直接报错，避免静默判成正常）
-            let min = params.get("min").and_then(Value::as_i64);
-            let max = params.get("max").and_then(Value::as_i64);
-            let breached = if min.is_some() || max.is_some() {
-                let value = raw
-                    .trim()
-                    .parse::<i64>()
-                    .map_err(|_| anyhow::anyhow!("scalar 区间判据要求 SQL 返回整数，实际为 {raw:?}"))?;
-                min.is_some_and(|m| value < m) || max.is_some_and(|m| value > m)
-            } else {
-                match op {
-                    "ne" => raw == expected,
-                    _ => raw != expected,
-                }
-            };
+        ExpectRule::Scalar { .. } => {
+            let raw = first_text(rows, "单值比较")?;
+            let satisfied = rule
+                .scalar_satisfied(&raw)
+                .map_err(|error| anyhow::anyhow!("判据无法比较：{error}"))?;
             Ok(EvalOutcome {
-                status: if breached {
-                    CheckStatus::Breached
-                } else {
+                status: if satisfied {
                     CheckStatus::Normal
+                } else {
+                    CheckStatus::Breached
                 },
-                actual_json: json!({"value": raw, "op": op, "expected": expected, "min": min, "max": max})
-                    .to_string(),
+                actual_json: json!({
+                    "value": raw,
+                    "expected": rule.describe(),
+                    "rowCount": row_count,
+                })
+                .to_string(),
                 sample_json: None,
                 row_count,
                 error: None,
             })
         }
-        crate::dic::ExpectKind::Freshness => {
+        ExpectRule::Freshness {
+            max_age_ms,
+            time_format,
+        } => {
             // 一行都没有 = 没有任何新鲜数据，直接判异常；当成执行失败会把「数据
-            // 断流」误报成「巡检故障」，排查方向完全不同
+            // 断流」误报成「巡检故障」，排查方向完全不同。聚合 SQL 在空表上通常
+            // 返回一行 NULL（max() 的结果），同样按「没有数据」处理。
             if rows.is_empty() {
-                let params = params_of(item)?;
-                let max_age_ms = params.get("maxAgeMs").and_then(Value::as_i64).unwrap_or(0);
-                return Ok(EvalOutcome {
-                    status: CheckStatus::Breached,
-                    actual_json: json!({"lastMs": null, "ageMs": null, "maxAgeMs": max_age_ms})
-                        .to_string(),
-                    sample_json: None,
-                    row_count,
-                    error: None,
-                });
+                return Ok(freshness_no_data(*max_age_ms, *time_format, row_count));
             }
-            let last_ms = first_i64(rows)?;
-            let age_ms = i64::try_from(now_ms).unwrap_or(i64::MAX).saturating_sub(last_ms);
-            let params = params_of(item)?;
-            let max_age_ms = params.get("maxAgeMs").and_then(Value::as_i64).unwrap_or(0);
-            let breached = age_ms > max_age_ms;
+            let value = first_i64_optional(rows, "数据新鲜度")?;
+            let Some(value) = value else {
+                return Ok(freshness_no_data(*max_age_ms, *time_format, row_count));
+            };
+            let last_ms = normalize_epoch_ms(value, *time_format)?;
+            let age_ms = i64::try_from(now_ms)
+                .unwrap_or(i64::MAX)
+                .saturating_sub(last_ms);
+            let breached = age_ms > *max_age_ms;
             Ok(EvalOutcome {
                 status: if breached {
                     CheckStatus::Breached
                 } else {
                     CheckStatus::Normal
                 },
-                actual_json: json!({"lastMs": last_ms, "ageMs": age_ms, "maxAgeMs": max_age_ms})
-                    .to_string(),
+                actual_json: json!({
+                    "lastMs": last_ms,
+                    "ageMs": age_ms,
+                    "maxAgeMs": max_age_ms,
+                    "timeFormat": time_format.code(),
+                    "rowCount": row_count,
+                })
+                .to_string(),
                 sample_json: None,
                 row_count,
                 error: None,
             })
         }
-        crate::dic::ExpectKind::RowsetMatch => Err(anyhow::anyhow!(
+        ExpectRule::RowsetMatch { .. } => Err(anyhow::anyhow!(
             "rowset-match 判据需要两条 SQL，请走 eval_rowset"
         )),
     }
@@ -202,6 +207,7 @@ pub fn eval_rowset(
             "expectedCount": expected.len(),
             "missingCount": missing.len(),
             "extraCount": extra.len(),
+            "rowCount": actual.len(),
         })
         .to_string(),
         sample_json,
@@ -210,37 +216,101 @@ pub fn eval_rowset(
     })
 }
 
-/// 把 `expect_json` 解析成对象；空/非法 JSON 返回空对象（判据各自用默认值）
-pub fn params_of(item: &ItemModel) -> anyhow::Result<Value> {
-    let raw = item.expect_json.as_deref().unwrap_or("{}").trim();
-    if raw.is_empty() {
-        return Ok(json!({}));
+fn freshness_no_data(max_age_ms: i64, time_format: TimeFormat, row_count: i64) -> EvalOutcome {
+    EvalOutcome {
+        status: CheckStatus::Breached,
+        actual_json: json!({
+            "lastMs": null,
+            "ageMs": null,
+            "maxAgeMs": max_age_ms,
+            "timeFormat": time_format.code(),
+            "rowCount": 0,
+        })
+        .to_string(),
+        sample_json: None,
+        row_count,
+        error: None,
     }
-    serde_json::from_str(raw).map_err(|e| anyhow::anyhow!("expect_json 不是合法 JSON: {e}"))
 }
 
-fn first_text(rows: &[sqlx::any::AnyRow]) -> anyhow::Result<String> {
-    let row = rows
-        .first()
-        .ok_or_else(|| anyhow::anyhow!("检查 SQL 没有返回任何行（判据要求一行一列）"))?;
-    row.try_get::<Option<String>, _>(0)
-        .map_err(|e| anyhow::anyhow!("第一列不是文本（PG 用 ::text、MySQL 用 CAST(x AS CHAR)）: {e}"))?
-        .ok_or_else(|| anyhow::anyhow!("第一列为空"))
+fn first_text(rows: &[sqlx::any::AnyRow], what: &str) -> anyhow::Result<String> {
+    first_text_optional(rows, what)?.ok_or_else(|| anyhow::anyhow!("{what}判据的第一列为空"))
 }
 
-fn first_i64(rows: &[sqlx::any::AnyRow]) -> anyhow::Result<i64> {
-    let raw = first_text(rows)?;
-    raw.trim()
-        .parse::<i64>()
-        .map_err(|e| anyhow::anyhow!("第一列不是整数: `{raw}` ({e})"))
+fn first_text_optional(rows: &[sqlx::any::AnyRow], what: &str) -> anyhow::Result<Option<String>> {
+    if rows.len() != 1 {
+        return Err(anyhow::anyhow!(
+            "{what}判据要求 SQL 返回一行一列，实际返回 {} 行",
+            rows.len()
+        ));
+    }
+    let row = &rows[0];
+    if row.columns().len() != 1 {
+        return Err(anyhow::anyhow!(
+            "{what}判据要求 SQL 返回一行一列，实际返回 {} 列",
+            row.columns().len()
+        ));
+    }
+    cell_text(row, 0, what)
+}
+
+/// 把结果列读成文本：先按文本，再按整数 / 浮点 / 布尔。
+///
+/// `sqlx::Any` 不做跨库类型推断，直接 `select max(id)` 在 SQLite 上是 BIGINT，
+/// 只尝试 `String` 会报「类型不匹配」。这里对常见标量类型逐个尝试，省掉用户
+/// 为每个数值都手写 `::text` 的负担；金额等高精度值仍建议显式转文本。
+fn cell_text(row: &sqlx::any::AnyRow, idx: usize, what: &str) -> anyhow::Result<Option<String>> {
+    if let Ok(value) = row.try_get::<Option<String>, _>(idx) {
+        return Ok(value);
+    }
+    if let Ok(value) = row.try_get::<Option<i64>, _>(idx) {
+        return Ok(value.map(|value| value.to_string()));
+    }
+    if let Ok(value) = row.try_get::<Option<f64>, _>(idx) {
+        return Ok(value.map(|value| value.to_string()));
+    }
+    if let Ok(value) = row.try_get::<Option<bool>, _>(idx) {
+        return Ok(value.map(|value| value.to_string()));
+    }
+    Err(anyhow::anyhow!(
+        "{what}判据的第一列无法按文本或数值读取；复杂类型请显式转换（PG ::text / MySQL CAST）"
+    ))
+}
+
+fn first_i64(rows: &[sqlx::any::AnyRow], what: &str) -> anyhow::Result<i64> {
+    first_i64_optional(rows, what)?.ok_or_else(|| anyhow::anyhow!("{what}判据的第一列为空"))
+}
+
+fn first_i64_optional(rows: &[sqlx::any::AnyRow], what: &str) -> anyhow::Result<Option<i64>> {
+    match first_text_optional(rows, what)? {
+        None => Ok(None),
+        Some(raw) => raw
+            .trim()
+            .parse::<i64>()
+            .map(Some)
+            .map_err(|e| anyhow::anyhow!("{what}判据要求第一列是整数: `{raw}` ({e})")),
+    }
+}
+
+fn normalize_epoch_ms(value: i64, format: TimeFormat) -> anyhow::Result<i64> {
+    match format {
+        TimeFormat::EpochMs => Ok(value),
+        TimeFormat::EpochSec => value
+            .checked_mul(1000)
+            .ok_or_else(|| anyhow::anyhow!("秒时间戳 {value} 换算成毫秒时溢出")),
+    }
 }
 
 fn collect_keys(rows: &[sqlx::any::AnyRow]) -> anyhow::Result<Vec<String>> {
     let mut keys = Vec::with_capacity(rows.len());
     for row in rows {
-        let key = row
-            .try_get::<Option<String>, _>(0)
-            .map_err(|e| anyhow::anyhow!("结果集第一列不是文本: {e}"))?;
+        if row.columns().len() != 1 {
+            return Err(anyhow::anyhow!(
+                "结果集一致判据要求每条 SQL 只返回一列 key，实际返回 {} 列",
+                row.columns().len()
+            ));
+        }
+        let key = cell_text(row, 0, "结果集一致")?;
         if let Some(key) = key {
             keys.push(key);
         }
@@ -248,59 +318,150 @@ fn collect_keys(rows: &[sqlx::any::AnyRow]) -> anyhow::Result<Vec<String>> {
     Ok(keys)
 }
 
-/// 取前 N 行做样本：每行按列名取「能按文本解码」的值，非文本列记 null。
+/// 取前 N 行做样本：优先按文本显示，其次按整数 / 浮点 / 布尔显示。
 ///
-/// 提示：检查 SQL 选可读列（`id::text`、`code`），样本才有意义。
+/// `sqlx::Any` 不会把整数列自动转成文本；如果只尝试 `String`，`select *` 的
+/// 样本会全变成 null，运营看不出哪条数据异常。这里按常见标量类型逐个尝试，
+/// 仅当所有类型都解不开时才记 null。
 fn sample(rows: &[sqlx::any::AnyRow], limit: usize) -> Option<String> {
     if rows.is_empty() {
         return None;
     }
-    let rows: Vec<Value> = rows
+    let rows: Vec<serde_json::Value> = rows
         .iter()
         .take(limit)
         .map(|row| {
             let mut map = serde_json::Map::new();
             for (idx, column) in row.columns().iter().enumerate() {
-                let value = row
-                    .try_get::<Option<String>, _>(idx)
-                    .ok()
-                    .flatten()
-                    .map(Value::String)
-                    .unwrap_or(Value::Null);
-                map.insert(column.name().to_string(), value);
+                map.insert(column.name().to_string(), cell_value(row, idx));
             }
-            Value::Object(map)
+            serde_json::Value::Object(map)
         })
         .collect();
-    Some(Value::Array(rows).to_string())
+    Some(serde_json::Value::Array(rows).to_string())
+}
+
+fn cell_value(row: &sqlx::any::AnyRow, idx: usize) -> serde_json::Value {
+    if let Ok(Some(value)) = row.try_get::<Option<String>, _>(idx) {
+        return serde_json::Value::String(value);
+    }
+    if let Ok(Some(value)) = row.try_get::<Option<i64>, _>(idx) {
+        return serde_json::Value::Number(value.into());
+    }
+    if let Ok(Some(value)) = row.try_get::<Option<f64>, _>(idx)
+        && let Some(number) = serde_json::Number::from_f64(value)
+    {
+        return serde_json::Value::Number(number);
+    }
+    if let Ok(Some(value)) = row.try_get::<Option<bool>, _>(idx) {
+        return serde_json::Value::Bool(value);
+    }
+    serde_json::Value::Null
 }
 
 /// 期望值的可读摘要（进报警 labels 的 `expected`）
 pub fn describe_expectation(item: &ItemModel) -> String {
-    let kind = crate::dic::ExpectKind::from_i16(item.expect_kind);
-    let kind_name = kind.map(|k| k.name_cn()).unwrap_or("未知判据");
-    match params_of(item) {
-        Ok(params) if params.as_object().is_some_and(|m| !m.is_empty()) => {
-            format!("{kind_name} {}", params)
-        }
-        _ => kind_name.to_string(),
+    match rule_of_item(item) {
+        Ok(rule) => rule.describe(),
+        Err(error) => format!("判据参数无效（{error}）"),
     }
 }
 
-/// 结果类型断言用：避免调用方误传 `Vec<AnyRow>` 的别名
-pub type AnyRows = Vec<sqlx::any::AnyRow>;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// 校验第一列可解码为文本；保存/试跑时提前给出可读错误
-pub fn ensure_text_column(rows: &[sqlx::any::AnyRow]) -> Result<(), String> {
-    if rows.is_empty() {
-        return Ok(());
+    async fn sqlite_pool() -> sqlx::AnyPool {
+        sqlx::any::install_default_drivers();
+        sqlx::any::AnyPoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("sqlite 内存库")
     }
-    rows[0]
-        .try_get::<Option<String>, _>(0)
-        .map(|_| ())
-        .map_err(|e| format!("结果第一列不是文本，复杂类型请显式转换（PG ::text / MySQL CAST）: {e}"))
-}
 
-/// 断言池类型一致，避免误传 `Any` 之外的 Pool
-#[allow(dead_code)]
-fn _assert_pool(_: &sqlx::Pool<Any>) {}
+    async fn rows(pool: &sqlx::AnyPool, sql: &str) -> Vec<sqlx::any::AnyRow> {
+        sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
+            .fetch_all(pool)
+            .await
+            .unwrap_or_else(|e| panic!("执行 `{sql}` 失败: {e}"))
+    }
+
+    /// 回归：`exists-none` 的 SQL 可以只返回整数列（例如 `select 1`）。
+    /// 旧实现要求第一列可解码为文本，有异常行时反而会落成「执行失败」。
+    #[tokio::test]
+    async fn exists_none_accepts_non_text_first_column() {
+        let pool = sqlite_pool().await;
+        let rows = rows(&pool, "select 1 as flag").await;
+        let outcome = eval_rule(&ExpectRule::ExistsNone, &rows, 0, 20).unwrap();
+        assert!(matches!(outcome.status, CheckStatus::Breached));
+        assert!(outcome.error.is_none());
+        let sample = outcome.sample_json.unwrap();
+        assert!(sample.contains("flag"), "样本应包含列名: {sample}");
+        assert_ne!(sample, r#"[{"flag":null}]"#, "整数样本不能全变成 null");
+    }
+
+    #[tokio::test]
+    async fn exists_none_empty_result_is_normal() {
+        let pool = sqlite_pool().await;
+        let rows = rows(&pool, "select 1 as flag where 1 = 0").await;
+        let outcome = eval_rule(&ExpectRule::ExistsNone, &rows, 0, 20).unwrap();
+        assert!(matches!(outcome.status, CheckStatus::Normal));
+    }
+
+    #[tokio::test]
+    async fn single_value_rules_require_exactly_one_column() {
+        let pool = sqlite_pool().await;
+        let rows = rows(&pool, "select 1 as a, 2 as b").await;
+        let rule = ExpectRule::parse(
+            ExpectKind::Scalar,
+            Some(r#"{"op":"eq","value":"1","valueType":"text"}"#),
+        )
+        .unwrap();
+        let error = eval_rule(&rule, &rows, 0, 20)
+            .err()
+            .expect("应当报错")
+            .to_string();
+        assert!(error.contains("2 列"), "错误应指出多列: {error}");
+    }
+
+    #[tokio::test]
+    async fn single_value_rules_require_exactly_one_row() {
+        let pool = sqlite_pool().await;
+        let rows = rows(&pool, "select 1 union all select 2").await;
+        let rule = ExpectRule::parse(
+            ExpectKind::Scalar,
+            Some(r#"{"op":"eq","value":"1","valueType":"text"}"#),
+        )
+        .unwrap();
+        let error = eval_rule(&rule, &rows, 0, 20)
+            .err()
+            .expect("应当报错")
+            .to_string();
+        assert!(error.contains("2 行"), "错误应指出多行: {error}");
+    }
+
+    #[tokio::test]
+    async fn freshness_null_is_data_break_not_error() {
+        let pool = sqlite_pool().await;
+        let rows = rows(&pool, "select null").await;
+        let rule = ExpectRule::parse(ExpectKind::Freshness, Some(r#"{"maxAgeMs":1000}"#)).unwrap();
+        let outcome = eval_rule(&rule, &rows, 1_700_000_000_000, 20).unwrap();
+        assert!(matches!(outcome.status, CheckStatus::Breached));
+        assert!(outcome.error.is_none());
+    }
+
+    #[tokio::test]
+    async fn freshness_epoch_seconds_are_normalized() {
+        let pool = sqlite_pool().await;
+        let rows = rows(&pool, "select 1700000000").await;
+        let rule = ExpectRule::parse(
+            ExpectKind::Freshness,
+            Some(r#"{"maxAgeMs":1000,"timeFormat":"epochSec"}"#),
+        )
+        .unwrap();
+        let outcome = eval_rule(&rule, &rows, 1_700_000_000_000, 20).unwrap();
+        assert!(matches!(outcome.status, CheckStatus::Normal));
+        assert!(outcome.actual_json.contains("\"lastMs\":1700000000000"));
+    }
+}

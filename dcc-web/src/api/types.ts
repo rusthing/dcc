@@ -49,6 +49,15 @@ export type DatasourceKind = 0 | 1 | 2 | 3;
 /** 判据类型 */
 export type ExpectKind = 0 | 1 | 2 | 3 | 4;
 
+/** 单值比较的操作符 */
+export type CompareOp = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'between';
+
+/** 期望值的比较类型：文本 / 十进制数字 */
+export type ValueType = 'text' | 'number';
+
+/** 新鲜度的时间单位 */
+export type TimeFormat = 'epochMs' | 'epochSec';
+
 /** 严重程度：0=一般，1=较重，2=严重，3=紧急 */
 export type CheckSeverity = 0 | 1 | 2 | 3;
 
@@ -223,6 +232,16 @@ export interface DccCheckItemInput {
 }
 
 export type DccCheckItemModifyInput = Partial<DccCheckItemInput> & { id: Id };
+
+/** 试跑未保存的草稿：SQL / 判据 / 超时都是正在编辑的值 */
+export interface DccCheckTestDraftInput {
+  datasourceId: Id;
+  checkSql: string;
+  expectKind: ExpectKind;
+  expectJson?: string | null;
+  sampleLimit: number;
+  timeoutMs: number;
+}
 
 
 /** 检查分组 */

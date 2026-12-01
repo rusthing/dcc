@@ -480,7 +480,7 @@ export default function CheckItemPage() {
         {testResult && (
           <Descriptions column={2} size="small" bordered>
             <Descriptions.Item label="结果" span={2}><StatusTag status={testResult.status} /></Descriptions.Item>
-            <Descriptions.Item label="行数">{testResult.rowCount}</Descriptions.Item>
+            <Descriptions.Item label="SQL 结果行数">{testResult.rowCount}</Descriptions.Item>
             <Descriptions.Item label="耗时">{formatDurationMs(testResult.durationMs)}</Descriptions.Item>
             <Descriptions.Item label="实测值" span={2}><JsonView text={testResult.actualJson} /></Descriptions.Item>
             {testResult.sampleJson && <Descriptions.Item label="样本" span={2}><JsonView text={testResult.sampleJson} /></Descriptions.Item>}

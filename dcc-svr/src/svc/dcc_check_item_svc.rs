@@ -31,8 +31,8 @@ use tracing::{error, info, warn};
 use wheel_rs::time_utils::now_ms;
 
 use crate::config::get_app_config;
-use crate::dic::{CheckStatus, ExpectKind};
-use crate::dto::{DccCheckRunDto, DccCheckSilenceDto, DccCheckTestDto};
+use crate::dic::{CheckStatus, ExpectKind, ExpectRule};
+use crate::dto::{DccCheckRunDto, DccCheckSilenceDto, DccCheckTestDraftDto, DccCheckTestDto};
 use crate::mo::dcc_check_group::{Column as GroupColumn, Entity as GroupEntity};
 use crate::mo::dcc_check_item::Model as ItemModel;
 use crate::mo::dcc_check_item::{Column as ItemColumn, Entity as ItemEntity};
@@ -45,7 +45,7 @@ use crate::mo::dcc_check_state::{
 use crate::mo::dcc_datasource::{Column as DsColumn, Entity as DsEntity};
 use crate::utils::alarm_utils::DccAlarmUtils;
 use crate::utils::datasource_pool::pool_for;
-use crate::utils::expect_utils::{EvalOutcome, ensure_text_column, eval, eval_rowset, params_of};
+use crate::utils::expect_utils::{EvalOutcome, eval_rowset, eval_rule, rule_of_item};
 use crate::utils::sql_guard::ensure_read_only;
 use crate::vo::{DccCheckTestVo, DccOverviewVo, DccScanConfigVo};
 
@@ -84,8 +84,21 @@ impl DccCheckItemSvc {
         if let Some(ms) = add_dto.interval_ms {
             ensure_interval_multiple(ms.0)?;
         }
+        // 判据参数在这一步解析并规范化：新增必须带 kind；参数不合法直接拒绝，
+        // 不允许「先落库、扫描时才发现配错」。
+        let kind = add_dto.expect_kind.ok_or_else(|| invalid("缺少判据类型"))?;
+        let raw = add_dto.expect_json.clone().flatten();
+        let rule = ExpectRule::parse(kind, raw.as_deref()).map_err(invalid)?;
+        if let ExpectRule::RowsetMatch { expect_sql } = &rule {
+            ensure_read_only(expect_sql).map_err(invalid)?;
+        }
+        add_dto.expect_kind = Some(kind);
+        add_dto.expect_json = Some(rule.to_json());
         if let (Some(sql), Some(id)) = (add_dto.check_sql.as_deref(), add_dto.datasource_id) {
             precheck_sql(id.0, sql, db).await?;
+            if let ExpectRule::RowsetMatch { expect_sql } = &rule {
+                precheck_sql(id.0, expect_sql, db).await?;
+            }
         }
         Ok(add_dto)
     }
@@ -114,8 +127,70 @@ impl DccCheckItemSvc {
         if let Some(ms) = modify_dto.interval_ms {
             ensure_interval_multiple(ms.0)?;
         }
-        if let (Some(sql), Some(id)) = (modify_dto.check_sql.as_deref(), modify_dto.datasource_id) {
-            precheck_sql(id.0, sql, db).await?;
+
+        let need_rule = modify_dto.expect_kind.is_some() || modify_dto.expect_json.is_some();
+        // 改 SQL、改数据源、改判据都可能影响 SQL 预检；拿现有行补齐「没有提交
+        // 的那一半」，不要因为界面只传了单字段就跳过校验。
+        let need_precheck =
+            need_rule || modify_dto.check_sql.is_some() || modify_dto.datasource_id.is_some();
+        let existing = if need_precheck {
+            let id = modify_dto.id.ok_or_else(|| invalid("缺少检查项 ID"))?;
+            Some(
+                ItemEntity::find_by_id(i64::try_from(id.0).unwrap_or(i64::MAX))
+                    .one(db)
+                    .await
+                    .map_err(db_err)?
+                    .ok_or_else(|| invalid(format!("检查项 {} 不存在", id.0)))?,
+            )
+        } else {
+            None
+        };
+
+        let mut parsed_rule = None;
+        // 判据是「类型 + 参数」一份数据，只改其中一个也必须一起重新解析：
+        // 先取当前行做合并，再按新类型校验，最后把两者都写成规范值。这样
+        // 不会出现「kind 是新的一半、参数还是旧的一半」的错位配置。
+        if need_rule {
+            let existing = existing.as_ref().ok_or_else(|| invalid("检查项不存在"))?;
+            let old_kind = ExpectKind::from_i16(existing.expect_kind)
+                .ok_or_else(|| invalid(format!("未知判据类型: {}", existing.expect_kind)))?;
+            let kind = modify_dto.expect_kind.unwrap_or(old_kind);
+            // 只有「类型没变」时才允许沿用旧参数；类型变了却只传 kind，旧参数
+            // 属于上一个判据，继续沿用会把用户刚切过去的检查方式又配错。
+            let raw: Option<String> = match (&modify_dto.expect_json, modify_dto.expect_kind) {
+                (Some(Some(value)), _) => Some(value.clone()),
+                (Some(None), _) => None,
+                (None, Some(new_kind)) if new_kind == old_kind => existing.expect_json.clone(),
+                (None, Some(_)) => None,
+                (None, None) => existing.expect_json.clone(),
+            };
+            let rule = ExpectRule::parse(kind, raw.as_deref()).map_err(invalid)?;
+            if let ExpectRule::RowsetMatch { expect_sql } = &rule {
+                ensure_read_only(expect_sql).map_err(invalid)?;
+            }
+            modify_dto.expect_kind = Some(kind);
+            modify_dto.expect_json = Some(rule.to_json());
+            parsed_rule = Some(rule);
+        }
+
+        if need_precheck {
+            let existing = existing.as_ref().ok_or_else(|| invalid("检查项不存在"))?;
+            let sql = modify_dto
+                .check_sql
+                .as_deref()
+                .unwrap_or(existing.check_sql.as_str());
+            let datasource_id = modify_dto
+                .datasource_id
+                .map(|id| id.0)
+                .unwrap_or_else(|| u64::try_from(existing.datasource_id).unwrap_or(0));
+            precheck_sql(datasource_id, sql, db).await?;
+            let effective_rule = parsed_rule.clone().or_else(|| {
+                ExpectKind::from_i16(existing.expect_kind)
+                    .and_then(|kind| ExpectRule::parse(kind, existing.expect_json.as_deref()).ok())
+            });
+            if let Some(ExpectRule::RowsetMatch { expect_sql }) = effective_rule {
+                precheck_sql(datasource_id, &expect_sql, db).await?;
+            }
         }
         Ok(modify_dto)
     }
@@ -157,10 +232,10 @@ impl DccCheckItemSvc {
         )
     }
 
-    /// # 试跑
+    /// # 试跑已保存的检查项
     ///
     /// 不落 run、不改状态、不报警；执行错误也直接放在结果里返回，便于在线编辑
-    /// SQL 时立刻看到原因。
+    /// SQL 后立刻看到原因。
     pub async fn test(dto: DccCheckTestDto) -> Result<Ro<DccCheckTestVo>, SvcError> {
         let db = get_db_conn()?;
         let item = ItemEntity::find_by_id(i64::try_from(dto.id.0).unwrap_or(i64::MAX))
@@ -171,6 +246,11 @@ impl DccCheckItemSvc {
         let now = now_ms();
         let started = now_ms();
 
+        let rule = match rule_of_item(&item) {
+            Ok(rule) => rule,
+            Err(e) => return Ok(test_error(format!("{e:#}"), started, now)),
+        };
+
         let ds = DsEntity::find()
             .filter(DsColumn::Id.eq(item.datasource_id))
             .one(db.as_ref())
@@ -180,68 +260,73 @@ impl DccCheckItemSvc {
 
         let pool = match pool_for(&ds).await {
             Ok(pool) => pool,
-            Err(e) => {
-                return Ok(
-                    Ro::success("试跑失败：数据源连不上".to_string()).extra(Some(DccCheckTestVo {
-                        status: CheckStatus::Error,
-                        actual_json: "{}".to_string(),
-                        sample_json: None,
-                        row_count: 0,
-                        duration_ms: elapsed_ms(started),
-                        error_msg: Some(format!("{e:#}")),
-                        test_ms: now,
-                    })),
-                );
-            }
+            Err(e) => return Ok(test_error(format!("{e:#}"), started, now)),
         };
 
-        let rows = match run_sql(&pool, &item.check_sql, item.timeout_ms).await {
-            Ok(rows) => rows,
-            Err(e) => {
-                return Ok(
-                    Ro::success("试跑失败：SQL 执行错误".to_string()).extra(Some(DccCheckTestVo {
-                        status: CheckStatus::Error,
-                        actual_json: "{}".to_string(),
-                        sample_json: None,
-                        row_count: 0,
-                        duration_ms: elapsed_ms(started),
-                        error_msg: Some(format!("{e:#}")),
-                        test_ms: now,
-                    })),
-                );
-            }
-        };
-
-        let outcome = match Self::evaluate(&item, &pool, &rows, now).await {
-            Ok(outcome) => outcome,
-            Err(e) => {
-                return Ok(
-                    Ro::success("试跑失败：判据无法计算".to_string()).extra(Some(DccCheckTestVo {
-                        status: CheckStatus::Error,
-                        actual_json: "{}".to_string(),
-                        sample_json: None,
-                        row_count: 0,
-                        duration_ms: elapsed_ms(started),
-                        error_msg: Some(format!("{e:#}")),
-                        test_ms: now,
-                    })),
-                );
-            }
-        };
-
-        Ok(
-            Ro::success(format!("试跑完成：{}", outcome.status.name_cn())).extra(Some(
-                DccCheckTestVo {
-                    status: outcome.status,
-                    actual_json: outcome.actual_json,
-                    sample_json: outcome.sample_json,
-                    row_count: outcome.row_count,
-                    duration_ms: elapsed_ms(started),
-                    error_msg: None,
-                    test_ms: now,
-                },
-            )),
+        match evaluate_with_pool(
+            &pool,
+            &item.check_sql,
+            &rule,
+            item.timeout_ms,
+            item.sample_limit,
+            now,
         )
+        .await
+        {
+            Ok(outcome) => Ok(test_success(outcome, started, now)),
+            Err(e) => Ok(test_error(format!("{e:#}"), started, now)),
+        }
+    }
+
+    /// # 试跑「尚未保存」的草稿
+    ///
+    /// 界面上的「试跑当前配置」走这里：SQL、判据、超时都可以是正在编辑的值，
+    /// 不落库、不改状态、不报警。参数本身不合法直接 400，避免把配置错误当成
+    /// 数据库错误来回排查。
+    pub async fn test_draft(dto: DccCheckTestDraftDto) -> Result<Ro<DccCheckTestVo>, SvcError> {
+        let db = get_db_conn()?;
+        ensure_read_only(&dto.check_sql).map_err(invalid)?;
+        if !(1..=200).contains(&dto.sample_limit) {
+            return Err(invalid("样本行数上限必须在 1~200 之间"));
+        }
+        if !(100..=60_000).contains(&dto.timeout_ms) {
+            return Err(invalid("试跑超时必须在 100~60000 毫秒之间"));
+        }
+        let rule =
+            ExpectRule::parse(dto.expect_kind, dto.expect_json.as_deref()).map_err(invalid)?;
+        if let ExpectRule::RowsetMatch { expect_sql } = &rule {
+            ensure_read_only(expect_sql).map_err(invalid)?;
+        }
+        ensure_datasource(dto.datasource_id.0, db.as_ref()).await?;
+
+        let ds = DsEntity::find()
+            .filter(DsColumn::Id.eq(i64::try_from(dto.datasource_id.0).unwrap_or(i64::MAX)))
+            .one(db.as_ref())
+            .await
+            .map_err(db_err)?
+            .ok_or_else(|| invalid(format!("数据源 {} 不存在", dto.datasource_id.0)))?;
+
+        let now = now_ms();
+        let started = now_ms();
+        let pool = match pool_for(&ds).await {
+            Ok(pool) => pool,
+            Err(e) => return Ok(test_error(format!("{e:#}"), started, now)),
+        };
+        let timeout_ms = i64::try_from(dto.timeout_ms).unwrap_or(10_000);
+
+        match evaluate_with_pool(
+            &pool,
+            &dto.check_sql,
+            &rule,
+            timeout_ms,
+            dto.sample_limit,
+            now,
+        )
+        .await
+        {
+            Ok(outcome) => Ok(test_success(outcome, started, now)),
+            Err(e) => Ok(test_error(format!("{e:#}"), started, now)),
+        }
     }
 
     /// # 静默
@@ -511,25 +596,20 @@ impl DccCheckItemSvc {
             }
         };
 
-        let rows = match run_sql(&pool, &item.check_sql, item.timeout_ms).await {
-            Ok(rows) => rows,
-            Err(e) => {
-                let outcome = error_outcome(format!("{e:#}"));
-                let message = outcome.error_text();
-                Self::persist(
-                    item,
-                    &outcome,
-                    now,
-                    elapsed_ms(started),
-                    Some(message.as_str()),
-                )
-                .await?;
-                return Ok(());
-            }
-        };
-
-        let outcome = match Self::evaluate(item, &pool, &rows, now).await {
-            Ok(outcome) => outcome,
+        let outcome = match rule_of_item(item) {
+            Ok(rule) => match evaluate_with_pool(
+                &pool,
+                &item.check_sql,
+                &rule,
+                item.timeout_ms,
+                item.sample_limit,
+                now,
+            )
+            .await
+            {
+                Ok(outcome) => outcome,
+                Err(e) => error_outcome(format!("{e:#}")),
+            },
             Err(e) => error_outcome(format!("{e:#}")),
         };
         let error_msg = if outcome.status == CheckStatus::Error {
@@ -546,31 +626,6 @@ impl DccCheckItemSvc {
         )
         .await?;
         Ok(())
-    }
-
-    /// # 判据求值（rowset-match 需要第二条 SQL，其余走通用求值）
-    async fn evaluate(
-        item: &ItemModel,
-        pool: &sqlx::AnyPool,
-        rows: &[sqlx::any::AnyRow],
-        now: u64,
-    ) -> anyhow::Result<EvalOutcome> {
-        let kind = ExpectKind::from_i16(item.expect_kind)
-            .ok_or_else(|| anyhow!("未知判据类型: {}", item.expect_kind))?;
-        if kind == ExpectKind::RowsetMatch {
-            let params = params_of(item)?;
-            let expect_sql = params
-                .get("expectSql")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| anyhow!("rowset-match 判据缺少 expectSql"))?;
-            ensure_read_only(expect_sql).map_err(|e| anyhow!(e))?;
-            let expect_rows = run_sql(pool, expect_sql, item.timeout_ms).await?;
-            let sample_limit = usize::try_from(item.sample_limit.max(1)).unwrap_or(20);
-            return eval_rowset(rows, &expect_rows, sample_limit);
-        }
-
-        ensure_text_column(rows).map_err(|e| anyhow!(e))?;
-        eval(item, rows, now)
     }
 
     /// # 落库：运行记录 + 当前状态
@@ -835,6 +890,54 @@ fn invalid(msg: impl Into<String>) -> SvcError {
     let mut error = validator::ValidationError::new("invalid_check");
     error.message = Some(std::borrow::Cow::Owned(msg.into()));
     SvcError::Validation(error)
+}
+
+/// # 统一的「执行 SQL + 判据」入口
+///
+/// 扫描、已保存项试跑、草稿试跑共用这一份逻辑：`rowset-match` 先跑对比 SQL，
+/// 其余判据对结果行求值。这样试跑结果与定时扫描不会出现口径差异。
+async fn evaluate_with_pool(
+    pool: &sqlx::AnyPool,
+    sql: &str,
+    rule: &ExpectRule,
+    timeout_ms: i64,
+    sample_limit: i32,
+    now: u64,
+) -> anyhow::Result<EvalOutcome> {
+    let sample_limit = usize::try_from(sample_limit.max(1)).unwrap_or(20);
+    let rows = run_sql(pool, sql, timeout_ms).await?;
+    if let ExpectRule::RowsetMatch { expect_sql } = rule {
+        ensure_read_only(expect_sql).map_err(|e| anyhow::anyhow!(e))?;
+        let expect_rows = run_sql(pool, expect_sql, timeout_ms).await?;
+        return eval_rowset(&rows, &expect_rows, sample_limit);
+    }
+    eval_rule(rule, &rows, now, sample_limit)
+}
+
+/// 试跑成功：把判据结果转成界面的 VO
+fn test_success(outcome: EvalOutcome, started: u64, now: u64) -> Ro<DccCheckTestVo> {
+    Ro::success(format!("试跑完成：{}", outcome.status.name_cn())).extra(Some(DccCheckTestVo {
+        status: outcome.status,
+        actual_json: outcome.actual_json,
+        sample_json: outcome.sample_json,
+        row_count: outcome.row_count,
+        duration_ms: elapsed_ms(started),
+        error_msg: None,
+        test_ms: now,
+    }))
+}
+
+/// 试跑失败：执行错误也按「执行失败」状态返回，不伪装成接口 500
+fn test_error(message: String, started: u64, now: u64) -> Ro<DccCheckTestVo> {
+    Ro::success("试跑失败".to_string()).extra(Some(DccCheckTestVo {
+        status: CheckStatus::Error,
+        actual_json: "{}".to_string(),
+        sample_json: None,
+        row_count: 0,
+        duration_ms: elapsed_ms(started),
+        error_msg: Some(message),
+        test_ms: now,
+    }))
 }
 
 /// # 保存前对目标库做一次语法预检

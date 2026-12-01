@@ -7,7 +7,9 @@ use robotech::macros::ctrl;
 #[ctrl]
 struct DccCheckItemCtrl;
 
-use crate::dto::{DccCheckGroupPageDto, DccCheckRunDto, DccCheckSilenceDto, DccCheckTestDto};
+use crate::dto::{
+    DccCheckGroupPageDto, DccCheckRunDto, DccCheckSilenceDto, DccCheckTestDraftDto, DccCheckTestDto,
+};
 use crate::vo::{DccCheckTestVo, DccOverviewVo, DccScanConfigVo};
 
 /// # 立即执行
@@ -39,6 +41,24 @@ pub async fn run_now(Json(dto): Json<DccCheckRunDto>) -> Result<Json<Ro<String>>
 #[log_call]
 pub async fn test(Json(dto): Json<DccCheckTestDto>) -> Result<Json<Ro<DccCheckTestVo>>, CtrlError> {
     Ok(Json(DccCheckItemSvc::test(dto).await?))
+}
+
+/// # 试跑草稿
+///
+/// 不落库、不改状态、不报警；校验的是「正在编辑」的 SQL 与判据，供保存前
+/// 确认这条规则真的按预期工作。
+#[utoipa::path(
+    post,
+    path = "/dcc/check-item/test-draft",
+    request_body = DccCheckTestDraftDto,
+    responses((status = OK, body = Ro<DccCheckTestVo>))
+)]
+#[debug_handler]
+#[log_call]
+pub async fn test_draft(
+    Json(dto): Json<DccCheckTestDraftDto>,
+) -> Result<Json<Ro<DccCheckTestVo>>, CtrlError> {
+    Ok(Json(DccCheckItemSvc::test_draft(dto).await?))
 }
 
 /// # 静默

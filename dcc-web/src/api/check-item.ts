@@ -3,6 +3,7 @@ import type {
   DccCheckItemInput,
   DccCheckItemModifyInput,
   DccCheckItemVo,
+  DccCheckTestDraftInput,
   DccCheckTestVo,
   DccOverviewVo,
   DccScanConfigVo,
@@ -22,6 +23,9 @@ export const checkItemApi = {
   run: (ids: Id[]): Promise<string> => apiPost(`${BASE}/run`, { ids }),
   /** 试跑：不落库、不改状态、不报警 */
   test: (id: Id): Promise<DccCheckTestVo> => apiPost(`${BASE}/test`, { id }),
+  /** 试跑草稿：保存前验证正在编辑的 SQL 与判据 */
+  testDraft: (input: DccCheckTestDraftInput): Promise<DccCheckTestVo> =>
+    apiPost(`${BASE}/test-draft`, input),
   silence: (id: Id, silenceUntilMs: number): Promise<unknown> =>
     apiPost(`${BASE}/silence`, { id, silenceUntilMs }),
   overview: (): Promise<DccOverviewVo> => apiGet(`${BASE}/overview`),

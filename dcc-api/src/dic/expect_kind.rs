@@ -3,18 +3,21 @@ use strum::{AsRefStr, Display, EnumString};
 
 /// 判据类型，对应 `dcc_check_item.expect_kind`。
 ///
-/// 所有判据都只吃**一条只读 SQL 的结果**，具体参数在 `expect_json` 里：
+/// 所有判据都只吃**一条只读 SQL 的结果**，但每种类型对结果形态有固定契约，
+/// 参数由 [`crate::dic::ExpectRule`] 强类型解析与校验：
 ///
-/// | 类型 | SQL 形态 | expect_json |
-/// |------|----------|-------------|
-/// | `exists_none` | 返回「坏行」 | 无（空行 = 正常） |
-/// | `count_range` | 返回一行一列计数 | `{"min":0,"max":5}` |
-/// | `scalar` | 返回一行一列文本 | `{"op":"eq","value":"1"}` 或 `{"min":..,"max":..}` |
-/// | `freshness` | 返回一行一列毫秒时间戳 | `{"maxAgeMs":300000}` |
-/// | `rowset_match` | 返回一行一列 key 集合 | `{"expectSql":"SELECT ..."}`，差集即样本 |
+/// | 类型 | SQL 结果契约 | 参数 |
+/// |------|--------------|------|
+/// | `exists_none` | 返回异常明细行；0 行正常 | 无 |
+/// | `count_range` | 一行一列整数计数 | `{"min":0,"max":5}`（至少一个边界） |
+/// | `scalar` | 一行一列值 | `{"op":"eq","value":"1","valueType":"text"}` |
+/// | `freshness` | 一行一列 epoch 时间；无行或 NULL 判数据断流 | `{"maxAgeMs":300000,"timeFormat":"epochMs"}` |
+/// | `rowset_match` | 一行一列 key 集合 | `{"expectSql":"SELECT ..."}` |
 ///
-/// 约定：SQL 的第一列必须能按文本读取（PG 用 `::text`、MySQL 用 `CAST(... AS CHAR)`）。
-/// `Any` 驱动不做跨库类型推断，复杂类型一律要求显式转换，这条会写进编写规范。
+/// 约定：需要取值的判据（除 `exists_none` 外）第一列会被自动读取为文本、整数、
+/// 小数或布尔；金额等高精度值仍建议显式转文本（PG 用 `::text`、MySQL 用
+/// `CAST(... AS CHAR)`）。`exists_none` 只看「有没有返回行」，第一列不是文本也能
+/// 正常判定。
 #[dic(default = ExistsNone)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, AsRefStr, Display, EnumString)]
 #[strum(serialize_all = "kebab-case")]

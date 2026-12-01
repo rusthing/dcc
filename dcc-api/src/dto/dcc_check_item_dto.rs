@@ -22,7 +22,7 @@ pub struct DccCheckItemDto {
     pub check_sql: String,
     /// 判据类型
     pub expect_kind: ExpectKind,
-    /// 判据参数（JSON，按 `expect_kind` 解释）
+    /// 判据参数（JSON，按 `expect_kind` 解析与校验；保存时服务端回写规范格式）
     /// @len 0..=4000
     pub expect_json: Option<String>,
     /// 样本行数上限
