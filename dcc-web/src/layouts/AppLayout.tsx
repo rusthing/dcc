@@ -2,10 +2,11 @@
  * # 应用骨架
  *
  * 左侧导航 + 顶部说明栏 + 内容区。标题与说明由导航表推导，页面不再各写一遍。
- * dcc-web 当前没有登录页：会话从统一登录态读取，独立访问时使用系统账号 0。
+ * dcc-web 当前没有登录页：dcc-svr 路由仍匿名，本地会话只作提示，不代表服务端
+ * 权限或审计身份。写接口的审计字段由网关注入的 X-User-Id 决定。
  */
 
-import { ApartmentOutlined, DatabaseOutlined, FundOutlined, HistoryOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, BellOutlined, DatabaseOutlined, FundOutlined, HistoryOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { Layout, Menu, Space, Tag, Typography } from 'antd';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 
@@ -42,6 +43,13 @@ export const NAV_ITEMS = [
     icon: <SafetyCertificateOutlined />,
   },
   {
+    path: '/notify',
+    label: '通知设置',
+    title: '通知设置',
+    desc: '全局接收目标：所有检查项的异常与执行失败共用，按严重程度路由队列',
+    icon: <BellOutlined />,
+  },
+  {
     path: '/runs',
     label: '运行记录',
     title: '运行记录',
@@ -50,30 +58,12 @@ export const NAV_ITEMS = [
   },
 ];
 
-function currentUserId(): string {
-  try {
-    const raw = localStorage.getItem('adm.auth.session');
-    if (!raw) return '0';
-    const session = JSON.parse(raw) as { userId?: string; name?: string };
-    return session.name ? `${session.name}（${session.userId}）` : session.userId || '0';
-  } catch {
-    return '0';
-  }
-}
-
 export default function AppLayout() {
   const location = useLocation();
   const current =
     NAV_ITEMS.find((item) => item.path === location.pathname) ??
-    (location.pathname.startsWith('/check-items')
-      ? NAV_ITEMS[3]
-      : location.pathname.startsWith('/check-groups')
-        ? NAV_ITEMS[2]
-        : location.pathname.startsWith('/datasources')
-        ? NAV_ITEMS[1]
-        : location.pathname.startsWith('/runs')
-          ? NAV_ITEMS[4]
-          : NAV_ITEMS[0]);
+    NAV_ITEMS.find((item) => item.path !== '/' && location.pathname.startsWith(item.path)) ??
+    NAV_ITEMS[0];
 
   return (
     <Layout className="dcc-layout">
@@ -101,7 +91,7 @@ export default function AppLayout() {
             <Typography.Text type="secondary">{current.desc}</Typography.Text>
           </Space>
           <Space size={8}>
-            <Tag color="blue">当前操作人 {currentUserId()}</Tag>
+            <Tag title="dcc 路由当前为匿名访问：审计字段由网关身份决定，未开启认证时记为系统账号">匿名访问</Tag>
           </Space>
         </Header>
         <Content className="dcc-content">

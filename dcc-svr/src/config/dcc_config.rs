@@ -32,6 +32,8 @@ const SCAN_LAST_ONLY_DEFAULT: bool = true;
 const SCAN_CONCURRENCY_DEFAULT: u32 = 4;
 /// 默认运行记录保留天数
 const SCAN_RETENTION_DAYS_DEFAULT: u32 = 7;
+/// 默认整轮报警续命的截止时间：报警中心卡住时不能把下一轮扫描一起拖住
+const ALARM_RENEW_TIMEOUT_MS_DEFAULT: u64 = 5_000;
 
 /// 报警合并窗口默认值（毫秒）
 ///
@@ -110,6 +112,9 @@ pub struct ScanConfig {
     /// 运行记录保留天数
     #[serde(default = "scan_retention_days_default")]
     pub history_retention_days: u32,
+    /// 整轮报警续命的截止时间（毫秒）
+    #[serde(default = "alarm_renew_timeout_ms_default")]
+    pub alarm_renew_timeout_ms: u64,
 }
 
 impl Default for ScanConfig {
@@ -120,8 +125,13 @@ impl Default for ScanConfig {
             executor: scan_executor_default(),
             concurrency: scan_concurrency_default(),
             history_retention_days: scan_retention_days_default(),
+            alarm_renew_timeout_ms: alarm_renew_timeout_ms_default(),
         }
     }
+}
+
+fn alarm_renew_timeout_ms_default() -> u64 {
+    ALARM_RENEW_TIMEOUT_MS_DEFAULT
 }
 
 fn scan_executor_code_default() -> String {
@@ -155,8 +165,8 @@ fn scan_retention_days_default() -> u32 {
 
 /// # 报警配置
 ///
-/// 事件来源与两档模板默认值在这里；每档严重程度对应一条事件策略，首次启动
-/// 时自动登记到报警中心（只补不改）。
+/// 事件来源与合并窗口等默认值在这里；异常与执行失败共用一条事件策略，四档
+/// 严重程度由级别规则路由到不同队列。首次启动时自动登记（只补不改）。
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "kebab-case")]
 pub struct DccAlarmConfig {
@@ -212,21 +222,29 @@ fn alarm_repeat_interval_ms_default() -> u64 {
 /// # 安全配置
 ///
 /// `datasource-key` 是 AES-256-GCM 的主密钥，32 字节的 base64（44 字符）。
-/// 它**只放配置文件**，不进数据库：库被拖走时连接串仍是密文。
+/// 它**只放配置文件**，不进数据库：库被拖走时连接串仍是密文。仓库里出现过的
+/// 样例 key 一律拒绝；本地开发确需使用时要显式打开 `allow-dev-key`。
 #[derive(Debug, Default, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "kebab-case")]
 pub struct SecurityConfig {
-    /// 数据源连接串加密密钥（base64，32 字节）
+    /// 数据源连接串加密密钥（base64，32 字节）；必须来自配置中心/环境变量
     #[serde(default)]
     pub datasource_key: String,
+    /// 是否允许使用仓库里的样例弱 key（仅限本地开发）
+    #[serde(default)]
+    pub allow_dev_key: bool,
 }
 
 impl SecurityConfig {
-    /// 解析成 32 字节密钥；长度不对直接报错，不静默降级成明文
+    /// 解析成 32 字节密钥；空值、弱 key、长度不对都直接报错，不静默降级成明文
     pub fn decode_key(&self) -> anyhow::Result<[u8; 32]> {
         use base64::{Engine, engine::general_purpose::STANDARD};
+        let raw = self.datasource_key.trim();
+        if raw.is_empty() {
+            anyhow::bail!("[dcc.security] datasource-key 未配置，必须从配置中心或环境变量注入");
+        }
         let bytes = STANDARD
-            .decode(self.datasource_key.trim())
+            .decode(raw)
             .map_err(|e| anyhow::anyhow!("[dcc.security] datasource-key 不是合法 base64: {e}"))?;
         let len = bytes.len();
         let key: [u8; 32] = bytes.try_into().map_err(|_| {
@@ -234,6 +252,55 @@ impl SecurityConfig {
                 "[dcc.security] datasource-key 必须是 32 字节（base64 后 44 字符），当前 {len} 字节"
             )
         })?;
+        if !self.allow_dev_key {
+            // 这份 key 曾以样例形式提交进仓库，任何照抄部署都等于没加密。
+            const LEAKED_DEV_KEY: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+            let weak = STANDARD.decode(LEAKED_DEV_KEY).unwrap_or_default();
+            if weak == key.as_slice() {
+                anyhow::bail!(
+                    "[dcc.security] 拒绝使用仓库样例主密钥；请换成自己的 32 字节随机 key（本地开发可显式配 allow-dev-key=true）"
+                );
+            }
+        }
         Ok(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_empty_and_leaked_dev_key() {
+        let empty = SecurityConfig::default();
+        assert!(empty.decode_key().is_err());
+
+        let leaked = SecurityConfig {
+            datasource_key: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=".to_string(),
+            allow_dev_key: false,
+        };
+        let error = leaked.decode_key().unwrap_err().to_string();
+        assert!(error.contains("样例主密钥"), "{error}");
+    }
+
+    #[test]
+    fn allows_leaked_dev_key_only_when_opted_in() {
+        let dev = SecurityConfig {
+            datasource_key: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=".to_string(),
+            allow_dev_key: true,
+        };
+        assert!(dev.decode_key().is_ok());
+    }
+
+    #[test]
+    fn accepts_own_random_key() {
+        let own = SecurityConfig {
+            datasource_key: base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                [7u8; 32],
+            ),
+            allow_dev_key: false,
+        };
+        assert_eq!(own.decode_key().unwrap(), [7u8; 32]);
     }
 }

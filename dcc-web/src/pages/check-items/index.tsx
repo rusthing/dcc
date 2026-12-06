@@ -22,6 +22,7 @@ import {
   Dropdown,
   Table,
   Tag,
+  Tooltip,
   Tree,
   Typography,
 } from 'antd';
@@ -56,6 +57,13 @@ import { CheckItemFormModal, toCheckItemInput, type CheckItemFormValues } from '
 
 const UNGROUPED = '__ungrouped';
 
+const LOAD_ERROR_LABEL: Record<string, string> = {
+  groups: '分组树',
+  states: '当前状态',
+  datasources: '数据源列表',
+  scanConfig: '扫描配置',
+};
+
 /** 把分组树拍平成 id -> 名称路径，列表里展示完整路径 */
 function pathMap(list: DccCheckGroupTreeVo[], prefix: string[] = []): Map<string, string[]> {
   const map = new Map<string, string[]>();
@@ -87,6 +95,7 @@ export default function CheckItemPage() {
   const [states, setStates] = useState<Record<string, DccCheckStateVo>>({});
   const [datasources, setDatasources] = useState<DccDatasourceVo[]>([]);
   const [scanConfig, setScanConfig] = useState<DccScanConfigVo | null>(null);
+  const [loadErrors, setLoadErrors] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<DccCheckItemVo | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -99,14 +108,29 @@ export default function CheckItemPage() {
   const [silenceTarget, setSilenceTarget] = useState<DccCheckItemVo | null>(null);
   const [silenceUntil, setSilenceUntil] = useState<Dayjs | null>(null);
 
+  const markLoadError = useCallback((key: string, error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error);
+    setLoadErrors((prev) => ({ ...prev, [key]: detail }));
+  }, []);
+  const clearLoadError = useCallback((key: string) => {
+    setLoadErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
+
   const loadGroups = useCallback(async () => {
     try {
       setGroupTree(await checkGroupApi.tree());
-    } catch {
-      // 分组只是导航辅助，接口失败时退回「全部」即可
+      clearLoadError('groups');
+    } catch (error) {
+      // 分组只是导航辅助：失败时退回「全部」，但必须说明树是空的，不是真没分组
       setGroupTree([]);
+      markLoadError('groups', error);
     }
-  }, []);
+  }, [clearLoadError, markLoadError]);
 
   const loadStates = useCallback(async () => {
     try {
@@ -114,23 +138,49 @@ export default function CheckItemPage() {
       const map: Record<string, DccCheckStateVo> = {};
       for (const state of list) map[state.itemId] = state;
       setStates(map);
-    } catch {
-      // 状态接口失败不影响列表本身；状态列显示「未执行」即可
+      clearLoadError('states');
+    } catch (error) {
+      setStates({});
+      markLoadError('states', error);
     }
-  }, []);
+  }, [clearLoadError, markLoadError]);
+
+  const loadDatasources = useCallback(async () => {
+    try {
+      const result = await datasourceApi.page({ _page: 1, _size: 200 });
+      setDatasources(result.list);
+      clearLoadError('datasources');
+    } catch (error) {
+      setDatasources([]);
+      markLoadError('datasources', error);
+    }
+  }, [clearLoadError, markLoadError]);
+
+  const loadScanConfig = useCallback(async () => {
+    try {
+      setScanConfig(await checkItemApi.scanConfig());
+      clearLoadError('scanConfig');
+    } catch (error) {
+      // 周期校验口径依赖 tick：加载失败时不能悄悄按 30s 校验
+      setScanConfig(null);
+      markLoadError('scanConfig', error);
+    }
+  }, [clearLoadError, markLoadError]);
+
+  const loadAll = useCallback(() => {
+    page.reload();
+    void loadStates();
+    void loadGroups();
+    void loadDatasources();
+    void loadScanConfig();
+  }, [page, loadStates, loadGroups, loadDatasources, loadScanConfig]);
 
   useEffect(() => {
     void loadStates();
     void loadGroups();
-    datasourceApi
-      .page({ _page: 1, _size: 200 })
-      .then((result) => setDatasources(result.list))
-      .catch(() => setDatasources([]));
-    checkItemApi
-      .scanConfig()
-      .then(setScanConfig)
-      .catch(() => setScanConfig(null));
-  }, [loadStates, loadGroups]);
+    void loadDatasources();
+    void loadScanConfig();
+  }, [loadStates, loadGroups, loadDatasources, loadScanConfig]);
 
   // 选中分组或提交关键字后重新分页；fetchPage 闭包已经拿到最新条件
   useEffect(() => {
@@ -256,11 +306,29 @@ export default function CheckItemPage() {
 
   const submitSilence = async () => {
     if (!silenceTarget || !silenceUntil) return;
+    if (!silenceUntil.isAfter(dayjs())) {
+      message.error('静默截止时间必须晚于当前时间');
+      return;
+    }
     setBusyId(silenceTarget.id);
     try {
       await checkItemApi.silence(silenceTarget.id, silenceUntil.valueOf());
       message.success('已设置静默；窗口内报警只落库不通知');
       setSilenceTarget(null);
+      page.reload();
+      void loadStates();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const cancelSilence = async (record: DccCheckItemVo) => {
+    setBusyId(record.id);
+    try {
+      await checkItemApi.cancelSilence(record.id);
+      message.success('已取消静默，报警恢复正常通知');
       page.reload();
       void loadStates();
     } catch (error) {
@@ -312,14 +380,21 @@ export default function CheckItemPage() {
   const moreMenu = (record: DccCheckItemVo) => ({
     items: [
       { key: 'test', label: '试跑（不落库）' },
-      { key: 'silence', label: '静默' },
-      { key: 'edit', label: '编辑' },
+      {
+        key: 'silence',
+        label: record.silenceUntilMs && Number(record.silenceUntilMs) > Date.now() ? '调整静默' : '静默',
+      },
+      ...(record.silenceUntilMs && Number(record.silenceUntilMs) > Date.now()
+        ? [{ key: 'cancel-silence', label: '取消静默' }]
+        : []),
+      { key: 'edit', label: '编辑', disabled: !scanConfig },
       { type: 'divider' as const },
       { key: 'delete', label: '删除', danger: true },
     ],
     onClick: ({ key }: { key: string }) => {
       if (key === 'test') void openTest(record);
       else if (key === 'silence') openSilence(record);
+      else if (key === 'cancel-silence') void cancelSilence(record);
       else if (key === 'edit') openEdit(record);
       else if (key === 'delete') confirmRemove(record);
     },
@@ -328,6 +403,16 @@ export default function CheckItemPage() {
   return (
     <div className="dcc-split">
       <Card className="dcc-card dcc-group-panel" title="分组树" size="small">
+        {loadErrors.groups && (
+          <Alert
+            type="warning"
+            showIcon
+            message="分组树加载失败，当前显示的是空树"
+            description={loadErrors.groups}
+            action={<Button size="small" onClick={() => void loadGroups()}>重试</Button>}
+            style={{ marginBottom: 8 }}
+          />
+        )}
         <Tree
           blockNode
           showLine
@@ -350,6 +435,19 @@ export default function CheckItemPage() {
 
       <Card className="dcc-card">
         {page.error && <Alert type="error" showIcon message={page.error.message} style={{ marginBottom: 12 }} />}
+        {Object.entries(loadErrors)
+          .filter(([key]) => key !== 'groups')
+          .map(([key, detail]) => (
+            <Alert
+              key={key}
+              type="warning"
+              showIcon
+              message={`${LOAD_ERROR_LABEL[key] ?? key}加载失败，相关数据不可信`}
+              description={detail}
+              action={<Button size="small" onClick={loadAll}>重试</Button>}
+              style={{ marginBottom: 12 }}
+            />
+          ))}
         <div className="dcc-toolbar" style={{ marginBottom: 12 }}>
           <Space wrap>
             <Typography.Text strong>{selectedLabel}</Typography.Text>
@@ -361,18 +459,17 @@ export default function CheckItemPage() {
               onChange={(event) => setKeywordInput(event.target.value)}
               onSearch={(value) => setKeyword(value.trim())}
             />
-            <Button
-              icon={<ReloadOutlined />}
-              onClick={() => {
-                page.reload();
-                void loadStates();
-                void loadGroups();
-              }}
-            >
+            <Button icon={<ReloadOutlined />} onClick={loadAll}>
               刷新
             </Button>
           </Space>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            disabled={!scanConfig}
+            title={scanConfig ? undefined : '扫描配置加载失败，无法校验执行周期'}
+            onClick={openCreate}
+          >
             新增检查项
           </Button>
         </div>
@@ -416,13 +513,23 @@ export default function CheckItemPage() {
               width: 138,
               render: (_, record) => {
                 const state = stateOf(record.id);
-                if (!record.enabled) return <Tag>已停用</Tag>;
-                if (!state) return <Tag color="default">未执行</Tag>;
+                const silenceUntil = Number(record.silenceUntilMs ?? 0);
+                const silenceLeft = silenceUntil > Date.now() ? silenceUntil - Date.now() : 0;
+                const silenceTag = silenceLeft > 0 ? (
+                  <Tag color="gold">静默剩余 {formatDurationMs(silenceLeft)}</Tag>
+                ) : null;
+                if (!record.enabled) {
+                  return <Space size={4} wrap><Tag>已停用</Tag>{silenceTag}</Space>;
+                }
+                if (!state) {
+                  return <Space size={4} wrap><Tag color="default">未执行</Tag>{silenceTag}</Space>;
+                }
                 return (
                   <Space direction="vertical" size={2} style={{ maxWidth: 125 }}>
                     <Space size={6} wrap>
                       <StatusTag status={state.status} />
                       <Tag color={SEVERITY_COLOR[record.severity]} bordered={false}>{SEVERITY_LABEL[record.severity]}</Tag>
+                      {silenceTag}
                     </Space>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis={{ tooltip: `${datasourceNames.get(record.datasourceId) ?? '数据源已删除'} · ${formatDurationMs(record.intervalMs)} · 下次 ${formatMs(state.nextCheckMs)}` }}>
                       {datasourceNames.get(record.datasourceId) ?? '数据源已删除'} · {formatDurationMs(record.intervalMs)} · 连续 {state.breachCount} 次
@@ -445,7 +552,16 @@ export default function CheckItemPage() {
               width: 112,
               render: (_, record) => (
                 <Space size={4}>
-                  <Button size="small" loading={busyId === record.id} onClick={() => void runNow(record)}>执行</Button>
+                  <Tooltip title={record.enabled ? undefined : '检查项已停用；启用后才能执行'}>
+                    <Button
+                      size="small"
+                      disabled={!record.enabled}
+                      loading={busyId === record.id}
+                      onClick={() => void runNow(record)}
+                    >
+                      执行
+                    </Button>
+                  </Tooltip>
                   <Dropdown menu={moreMenu(record)} trigger={['click']}>
                     <Button size="small">更多</Button>
                   </Dropdown>
@@ -496,15 +612,46 @@ export default function CheckItemPage() {
         confirmLoading={busyId === silenceTarget?.id}
         onCancel={() => setSilenceTarget(null)}
         onOk={() => void submitSilence()}
+        footer={[
+          <Button key="cancel" onClick={() => setSilenceTarget(null)}>关闭</Button>,
+          ...(silenceTarget && silenceTarget.silenceUntilMs && Number(silenceTarget.silenceUntilMs) > Date.now()
+            ? [
+                <Button
+                  key="clear"
+                  danger
+                  loading={busyId === silenceTarget.id}
+                  onClick={() => void cancelSilence(silenceTarget)}
+                >
+                  取消静默
+                </Button>,
+              ]
+            : []),
+          <Button key="ok" type="primary" loading={busyId === silenceTarget?.id} onClick={() => void submitSilence()}>
+            设置静默
+          </Button>,
+        ]}
         destroyOnHidden
       >
         <Form layout="vertical">
-          <Form.Item label="静默到" extra="到点前报警只落库不通知；恢复语义不变，窗口到期仍会自动销警">
+          <Form.Item label="静默到" extra="到点前报警只落库不通知；恢复语义不变，窗口到期仍会自动销警。必须晚于当前时间。">
             <DatePicker
               showTime
               style={{ width: '100%' }}
               value={silenceUntil}
               disabledDate={(current) => current && current < dayjs().startOf('day')}
+              disabledTime={(current) => {
+                if (!current || !current.isSame(dayjs(), 'day')) return {};
+                const now = dayjs();
+                return {
+                  disabledHours: () => Array.from({ length: now.hour() }, (_, index) => index),
+                  disabledMinutes: (hour: number) =>
+                    hour === now.hour() ? Array.from({ length: now.minute() }, (_, index) => index) : [],
+                  disabledSeconds: (hour: number, minute: number) =>
+                    hour === now.hour() && minute === now.minute()
+                      ? Array.from({ length: now.second() }, (_, index) => index)
+                      : [],
+                };
+              }}
               onChange={(value) => setSilenceUntil(value)}
             />
           </Form.Item>

@@ -14,6 +14,15 @@ import type {
   ValueType,
 } from '../api/types';
 
+/**
+ * 数据检查报警的唯一事件码。
+ *
+ * 四档严重程度与执行失败共用这一条，级别由 `alertLevelId` 带上，队列由报警中心
+ * 的级别规则决定。改这里必须同步：dcc-svr 的 `BREACH_EVENT_CODE`、msg 的
+ * `dcc.check.breach` 消息初始化数据；构建脚本会做三方一致性检查。
+ */
+export const DCC_BREACH_EVENT_CODE = 'dcc.check.breach';
+
 /** 字典的 key 是数字，但 `Object.keys` 返回字符串；统一转回数字，避免 Select 显示原值 */
 function numericOptions<T extends number>(label: Record<T, string>): { value: T; label: string }[] {
   return (Object.keys(label) as unknown as string[]).map((key) => ({

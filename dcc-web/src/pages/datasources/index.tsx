@@ -79,7 +79,7 @@ export default function DatasourcePage() {
     setToggleId(record.id);
     try {
       await datasourceApi.modify({ id: record.id, enabled });
-      message.success(enabled ? '已启用' : '已停用');
+      message.success(enabled ? '已启用，扫描会重新纳入该数据源' : '已停用，正在使用该数据源的检查项将不再扫描');
       page.reload();
     } catch (error) {
       message.error(error instanceof Error ? error.message : String(error));

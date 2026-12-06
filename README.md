@@ -69,22 +69,22 @@ dcc/
 - 保存前可以点「试跑当前配置」：`POST /dcc/check-item/test-draft` 用正在编辑的 SQL / 判据 / 超时执行一次，不落库、不改状态、不报警，先看到实际值、样本与判定结果；
 - 新鲜度的「SQL 返回的时间单位」必须与 SQL 一致：图形生成会把数据库 `timestamp` 列转成毫秒或秒 epoch，也可以直接读 `bigint` 毫秒 / 秒时间戳，生成时同步判据的 `timeFormat`。
 
-表单按「基本信息 / 检查规则 / 执行调度 / 报警通知」四个 tab 分区；`code` 是报警指纹（`checkCode`），同一编码在报警中心只保留一条进行中的报警，所以编辑时锁定，不会随名称一起改。
+表单按「基本信息 / 检查规则 / 执行与报警」三个 tab 分区，`severity` 在「执行与报警」里；`code` 是报警指纹（`checkCode`），同一编码在报警中心只保留一条进行中的报警，所以编辑时锁定，不会随名称一起改。
 
-检查项可带一个自由文本的「分组」（`group_name`，50 字符内，空表示未分组）：不需要单独的分组表，避免为一个名字多维护一套实体；列表按已有分组分 tab，表单的「分组」输入会给出已有分组候选，也可以直接敲新名字。分组只影响浏览和筛选，不参与扫描与报警。
+检查项挂在独立的分组树上：列表按整棵子树筛选，表单用树选择，未分组单独展示。分组只影响浏览和筛选，不参与扫描与报警。
 
-检查项不保存负责人和接收人：接收人属于 msg 的消息中心，dcc 只上报报警事件。检查项页的「报警通知」直接调 msg-svr 的消息目标接口，读写的是同一份数据；同一严重程度（以及固定严重的执行失败）共用一组目标。`enabled` 是检查项自己的总开关，只在列表操作列切换（关掉后不扫描也不再续报），不放进新增/编辑表单；只想临时不通知用「静默」。
+检查项不保存负责人和接收人：接收人属于 msg 的消息中心，dcc 只上报报警事件。通知目标在独立的「通知设置」页维护，直接调 msg-svr 的消息目标接口，读写的是同一份数据；**所有检查项共用这一组目标**，四档严重程度由报警中心的级别规则路由到队列，不是每条检查项、也不是每档各配一份。`enabled` 是检查项自己的总开关，只在列表操作列切换；数据源列表的 `enabled` 是服务端语义——停用后扫描直接跳过所有引用它的检查项，存量项也不会再跑。只想临时不通知用「静默」，可以提前取消。
 
 图形生成通过 `POST /dcc/datasource/schema` 读取 `information_schema` / `sqlite_master` 得到表和字段：PG 排除系统 schema，MySQL/MariaDB 只看当前库，SQLite 逐表读 `pragma_table_info`。标识符引用、文本转换、freshness 的 epoch 表达式都按数据库类型生成，字符串字面量做单引号转义。
 
-只读校验在保存前做：必须以 `select` / `with` 开头，拒绝写语句、`for update`、`into outfile`、`load data` 等；随后对目标库执行一次 `EXPLAIN <sql>` 做语法预检——方言与厂商语法由数据库自己判断，不真正执行查询。数据源暂时连不上时跳过预检并告警，不阻塞规则保存；执行仍用只读账号 + 单次超时，超时直接 abort 查询任务。
+只读有三层：① 保存前守卫必须以 `select` / `with` 开头，拒绝写语句、`select ... into`、`for update`、`into outfile`、`load data` 等；② 保存前对目标库执行一次 `EXPLAIN <sql>` 做语法预检（方言与厂商语法由数据库自己判断，不真正执行查询）；③ 执行时 PG/MySQL 开只读事务，SQLite 用 `mode=ro` + `query_only`。数据源暂时连不上时跳过预检并告警，不阻塞规则保存；仍应使用只读账号，单次超时会直接 abort 查询任务。守卫只是输入提示，不是 SQL 解析器，**真正的权限边界是数据库账号**。
 
 ## 调度与恢复语义
 
 - jobx 里注册一个执行器 `dcc.scan` 和一个固定 tick（默认 30s）的计划，消费组保证多副本只跑一份；
 - 每轮取 `next_check_ms <= now`（新检查项没有状态也算到期）的检查项并发执行（默认 4）；
-- 执行完写 `dcc_check_run`，upsert `dcc_check_state`，`next_check_ms = now + interval_ms`；
-- 异常持续期间**每轮重报一次** trigger 续命；恢复 / 停用 / 删除后停止上报；
+- 执行完写 `dcc_check_run`，upsert `dcc_check_state`，`next_check_ms = now + interval_ms`；手动「立即执行」照常落记录，但不改原有 `next_check_ms`；执行失败返回错误提示，不再弹绿色成功；
+- 异常持续期间**每轮重报一次** trigger 续命，按 `[dcc.scan].concurrency` 有界并发，整轮受 `alarm_renew_timeout_ms`（默认 5s）截止；恢复 / 停用 / 删除后停止上报；
 - 每轮顺带清理已删除检查项遗留的 `dcc_check_state` 行（硬删没有级联钩子；运行记录保留作历史）；
 - 每个检查项只存 `interval_ms`；jobx 侧是一个全局 `dcc.scan` 计划（默认 30s tick），不为单个检查项建计划。`interval_ms` 必须是 tick 的整数倍，前端下拉步长和后端保存校验都按实际 tick 限制（tick 配成 20s 就按 20s 算）。
 - 报警策略 `auto_recover = true`，合并窗口（默认 90s）到期由报警中心恢复任务销警。恢复时延上限 ≈ 窗口 + 报警中心恢复任务粒度，本地 `recovered_ms` 只用于页面即时展示。
@@ -92,7 +92,9 @@ dcc/
 
 报警指纹是 `checkCode`，所以一个检查项在报警中心最多一条进行中的报警；级别由检查项 `severity` 映射到报警中心的 `default_general` / `default_major` / `default_severe` / `default_urgent`。
 
-启动时自动登记事件来源、4 档异常策略、1 条执行失败策略，**只补不改**：模板、窗口、提醒间隔都是运营数据，重启不覆盖。
+启动时自动登记事件来源与**一条**事件策略 `dcc.check.breach`（异常与执行失败共用）+ 4 条严重程度级别规则，**只补不改**：模板、窗口、提醒间隔都是运营数据，重启不覆盖。登记失败直接拒绝启动，不做「报警静默降级」。
+
+msg 侧必须先执行 `msg-svr/migrations/pgsql/20261206000000_dcc_check_event.sql`：它注册 `dcc.check.breach` 这条消息，报警才能解析到接收目标。缺这一行时「通知设置」页会直接提示找不到事件，不会出现「界面配好了、实际发不出去」。
 
 ## 接口
 
@@ -100,10 +102,10 @@ dcc/
 |---|---|
 | `POST /dcc/datasource/test-connection` | 用已保存的连接串试连 |
 | `POST /dcc/datasource/schema` | 读取数据源的表与字段，供检查项图形化配置 |
-| `POST /dcc/check-item/run` | 立即执行一次 |
+| `POST /dcc/check-item/run` | 立即执行一次；停用项跳过，失败按错误响应返回，不改原调度周期 |
 | `POST /dcc/check-item/test` | 试跑已保存项：只返回判据结果，不落库、不报警 |
 | `POST /dcc/check-item/test-draft` | 试跑未保存的草稿：SQL / 判据 / 超时都可以是正在编辑的值 |
-| `POST /dcc/check-item/silence` | 设置静默截止时间 |
+| `POST /dcc/check-item/silence` | 设置静默截止时间；`cancel=true` 明确取消静默（不收过去时间） |
 | `GET /dcc/check-item/groups` | 返回已有的非空分组名，供列表 tab 和表单候选 |
 | `GET /dcc/check-item/scan-config` | 返回 jobx 计划名、执行器和实际 tick，供前端限制周期 |
 | `GET /dcc/check-item/overview` | 总数 / 启用数 / 各状态计数 |
@@ -115,7 +117,7 @@ dcc/
 `dcc-svr/dcc-svr.toml` 已带完整注释。两处必须自己改：
 
 1. `[db].url`；
-2. `[dcc.security].datasource-key`：32 字节的 base64，AES-256-GCM 主密钥。**不要进 git**，生产以配置中心为准。换密钥后旧密文解不开，需要在数据源页面重新保存连接串。
+2. `[dcc.security].datasource-key`：32 字节的 base64，AES-256-GCM 主密钥。**必须由配置中心或环境变量注入，不要进 git**。缺 key 直接启动失败，不会跑在明文落库的状态上；仓库里出现过的样例 key 也会被拒绝（本地开发确需使用，才显式配 `allow-dev-key = true`，启动会打告警）。换密钥后旧密文解不开，需要在数据源页面重新保存连接串。
 
 没配 `[api.alarm]` 时服务仍可启动，检查结果只落库不通知（仅用于排查）。配了就必须登记成功，否则启动失败——检查项的意义就是异常能被看见。
 

@@ -28,6 +28,8 @@ export const checkItemApi = {
     apiPost(`${BASE}/test-draft`, input),
   silence: (id: Id, silenceUntilMs: number): Promise<unknown> =>
     apiPost(`${BASE}/silence`, { id, silenceUntilMs }),
+  /** 取消静默：服务端把 silenceUntilMs 明确写回 NULL */
+  cancelSilence: (id: Id): Promise<unknown> => apiPost(`${BASE}/silence`, { id, cancel: true }),
   overview: (): Promise<DccOverviewVo> => apiGet(`${BASE}/overview`),
   scanConfig: (): Promise<DccScanConfigVo> => apiGet(`${BASE}/scan-config`),
   /** 按分组树分页：treeCode 空=全部，__ungrouped=未分组，其它按整棵子树筛 */

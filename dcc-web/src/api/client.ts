@@ -2,7 +2,8 @@
  * # HTTP 客户端
  *
  * 把服务端 `Ro<T>` 信封统一拆开：成功直接返回 `extra`，失败抛 {@link ApiError}。
- * 写接口需要 `X-User-Id` 写审计字段；这里从统一登录态里取，没有则用系统账号 0。
+ * 写接口要求带 `X-User-Id`。dcc-svr 目前仍是匿名路由，浏览器侧不能伪造身份，
+ * 所以这里只发系统账号 0；将来网关对该服务开启认证后会覆盖成真实用户 ID。
  */
 
 import type { PageRx, PageRxWire, Ro } from './types';
@@ -37,24 +38,13 @@ export class ApiError extends Error {
 }
 
 /**
- * # 当前用户ID
+ * # 操作者 ID
  *
- * 六端共用 `adm.auth.session`；dcc-web 目前没有登录页，独立访问时退回系统账号 0
- * （与后端「审计字段允许系统账号」的口径一致）。
+ * 不用 localStorage 里的 `adm.auth.session`：dcc-svr 路由匿名，网关会剥掉浏览器
+ * 自带的这个头；前端自己填真实 ID 只会造成「界面像张三、审计是系统」的假象。
  */
-function currentUserId(): string {
-  try {
-    const raw = localStorage.getItem('adm.auth.session');
-    if (!raw) return '0';
-    const session = JSON.parse(raw) as { userId?: string };
-    return session.userId || '0';
-  } catch {
-    return '0';
-  }
-}
-
 function authHeaders(): Record<string, string> {
-  return { 'X-User-Id': currentUserId() };
+  return { 'X-User-Id': '0' };
 }
 
 /** 空值/空串一律跳过：服务端把「没传」当不筛选 */

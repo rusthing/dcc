@@ -72,9 +72,13 @@ pub struct DccDatasourceTestDto {
 pub struct DccCheckSilenceDto {
     /// 检查项 ID
     pub id: U64,
-    /// 静默截止时间（毫秒）
+    /// 静默截止时间（毫秒）；`cancel=true` 时忽略
     /// @unit ms
+    #[serde(default)]
     pub silence_until_ms: u64,
+    /// 取消静默：把截止时间明确写回 NULL
+    #[serde(default)]
+    pub cancel: bool,
     /// 备注
     /// @len 0..=200
     pub remark: Option<String>,

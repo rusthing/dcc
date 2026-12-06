@@ -1,3 +1,4 @@
+use robotech::cst::user_id_cst::SYS_OPERATOR_USER_ID;
 use robotech::macros::ctrl;
 
 /// # 检查项控制器
@@ -12,6 +13,16 @@ use crate::dto::{
 };
 use crate::vo::{DccCheckTestVo, DccOverviewVo, DccScanConfigVo};
 
+/// # 当前操作者
+///
+/// dcc 路由目前仍是匿名的：网关会无条件剥掉客户端自带的 `X-User-Id`，且不会
+/// 为不认证的路由注入身份。这里按「有就用、没有就退回系统账号」处理——缺失时
+/// 报 400 会让「立即执行 / 静默」在线上直接不可用；退回系统账号只是审计记不到
+/// 人，功能仍然可用。等该服务在网关开启认证后，这里自动变成真实用户 ID。
+fn current_operator(headers: &HeaderMap) -> robotech::api::U64 {
+    get_current_user_id(headers).unwrap_or(robotech::api::U64(SYS_OPERATOR_USER_ID))
+}
+
 /// # 立即执行
 ///
 /// 不等周期跑一次，照常落库、照常报警。
@@ -23,8 +34,12 @@ use crate::vo::{DccCheckTestVo, DccOverviewVo, DccScanConfigVo};
 )]
 #[debug_handler]
 #[log_call]
-pub async fn run_now(Json(dto): Json<DccCheckRunDto>) -> Result<Json<Ro<String>>, CtrlError> {
-    Ok(Json(DccCheckItemSvc::run_now(dto).await?))
+pub async fn run_now(
+    headers: HeaderMap,
+    Json(dto): Json<DccCheckRunDto>,
+) -> Result<Json<Ro<String>>, CtrlError> {
+    let operator = current_operator(&headers);
+    Ok(Json(DccCheckItemSvc::run_now(dto, operator.0).await?))
 }
 
 /// # 试跑
@@ -73,9 +88,11 @@ pub async fn test_draft(
 #[debug_handler]
 #[log_call]
 pub async fn silence(
+    headers: HeaderMap,
     Json(dto): Json<DccCheckSilenceDto>,
 ) -> Result<Json<Ro<DccCheckItemVo>>, CtrlError> {
-    Ok(Json(DccCheckItemSvc::silence(dto).await?))
+    let operator = current_operator(&headers);
+    Ok(Json(DccCheckItemSvc::silence(dto, operator).await?))
 }
 
 /// # 按分组树分页

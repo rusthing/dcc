@@ -19,8 +19,10 @@ corepack pnpm install
 corepack pnpm dev          # http://localhost:5177
 ```
 
-Vite 把 `/dcc/**` 反代到 `VITE_PROXY_TARGET`（默认 `http://127.0.0.1:9013`，与
-`dcc-svr.toml` 的 `[web] port` 对齐）。
+Vite 把 `/dcc/**` 反代到 `VITE_PROXY_TARGET`（dcc-svr 的端口由框架分配并登记到
+注册中心，从启动日志或注册中心取真实值；未设置时回退 `http://127.0.0.1:9013`，
+端口不是这个值时必须显式指定）。`VITE_MSG_PROXY_TARGET` 指向 msg-svr（默认
+`http://127.0.0.1:9002`），通知设置页直接读写它的消息目标。
 
 ## 构建
 

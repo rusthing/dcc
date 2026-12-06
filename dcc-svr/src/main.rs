@@ -54,13 +54,10 @@ async fn setup(
         let alarm_section_changed = changed
             .as_ref()
             .is_some_and(|sections| sections.contains_key("api.alarm"));
-        // 报警策略登记失败不应让整个服务起不来：检查、页面和运行记录仍要可用，
-        // 否则一条策略配置错误就会把控制台一起打挂。这里明确告警，但不阻断启动；
-        // 真正发送报警时仍会因策略缺失失败，需要按日志修复后重启或热更。
+        // 配了报警就必须登记成功：dcc 的核心价值是「异常能被看见」。只落库不通知
+        // 的服务看起来健康，实际会把异常悄悄吞掉；宁可启动失败让人立刻修配置。
         if changed.is_none() || alarm_section_changed {
-            if let Err(error) = DccAlarmUtils::setup(&app_config.dcc.alarm).await {
-                warn!("报警事件策略登记失败，检查继续运行但报警不可用: {error:#}");
-            }
+            DccAlarmUtils::setup(&app_config.dcc.alarm).await?;
         }
     } else {
         warn!("未配置 [api.alarm]，检查结果只落库不通知（排查阶段允许）");

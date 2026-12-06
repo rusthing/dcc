@@ -1,15 +1,19 @@
 //! # 检查 SQL 的只读守卫
 //!
 //! 检查项 SQL 允许运营在线编辑，所以「只读」不能只靠数据源账号：保存前先做
-//! 第一道拦截，执行时再用只读事务兜底（双保险）。
+//! 第一道输入拦截，执行时再用方言对应的只读事务兜底（双保险）。
 //!
 //! 规则保持克制——不做完整的 SQL 解析（没有方言感知的解析器，误判比漏判更
 //! 影响运营）。这里拦的是最常见、也最危险的四类：
 //!
 //! 1. 必须以单条 `SELECT` / `WITH` 开头；
 //! 2. 不允许分号（末尾一个可容忍），避免多语句；
-//! 3. 不允许写/DDL 关键字出现在**非引号区域**；
+//! 3. 不允许写/DDL 关键字出现在**非引号区域**，包括 `SELECT ... INTO` 建表；
 //! 4. 不允许 `INTO OUTFILE` / `LOAD DATA` 这类导出/导入。
+//!
+//! 字符串不按反斜杠转义处理：PostgreSQL 标准字符串里反斜杠只是普通字符，
+//! 按转义跳过会把 `'; drop table ...` 吞进字符串里。MySQL 下可能因此误拒几条
+//! 合法 SQL，但守卫宁可误拒，也不能把写操作放过去。
 
 /// # 校验检查 SQL 是否只读
 ///
@@ -22,13 +26,13 @@ pub fn ensure_read_only(sql: &str) -> Result<(), String> {
         return Err("检查 SQL 不能为空".to_string());
     }
 
-    // 去掉末尾一个分号后再检查是否还有分号（多语句）
+    // 去掉末尾一个分号后再检查是否还有分号（多语句）。先抹掉字符串与注释，
+    // 保证「分号在引号里」与「关键字在引号里」用的是同一套解析结果。
     let body = trimmed.strip_suffix(';').unwrap_or(trimmed).trim_end();
-    if contains_unquoted(body, ';') {
+    let lower = strip_strings_and_comments(body).to_lowercase();
+    if lower.contains(';') {
         return Err("检查 SQL 只允许单条语句，不允许分号分隔的多语句".to_string());
     }
-
-    let lower = strip_strings_and_comments(body).to_lowercase();
     let first = lower
         .split_whitespace()
         .next()
@@ -42,7 +46,7 @@ pub fn ensure_read_only(sql: &str) -> Result<(), String> {
 
     const FORBIDDEN: &[&str] = &[
         " insert ", " update ", " delete ", " merge ", " drop ", " create ", " alter ", " truncate ",
-        " grant ", " revoke ", " copy ", " call ", " execute ", " into outfile ", " load data ",
+        " grant ", " revoke ", " copy ", " call ", " execute ", " into ", " load data ",
     ];
     let padded = format!(" {lower} ");
     for keyword in FORBIDDEN {
@@ -81,21 +85,6 @@ fn strip_leading_comments(sql: &str) -> &str {
     }
 }
 
-/// 目标字符是否出现在引号之外
-fn contains_unquoted(sql: &str, target: char) -> bool {
-    let mut quote: Option<char> = None;
-    for ch in sql.chars() {
-        match quote {
-            Some(q) if ch == q => quote = None,
-            Some(_) => {}
-            None if ch == '\'' || ch == '"' || ch == '`' => quote = Some(ch),
-            None if ch == target => return true,
-            None => {}
-        }
-    }
-    false
-}
-
 /// 把字符串字面量与注释抹成空格，避免关键字误判（`where note = 'please delete'`）
 fn strip_strings_and_comments(sql: &str) -> String {
     let mut out = String::with_capacity(sql.len());
@@ -104,12 +93,9 @@ fn strip_strings_and_comments(sql: &str) -> String {
     while let Some(ch) = chars.next() {
         match quote {
             Some(q) => {
+                // 反斜杠不转义：按 PostgreSQL 标准字符串解释，MySQL 下宁可误拒
                 if ch == q {
                     quote = None;
-                }
-                if ch == '\\' {
-                    // 跳过转义的下一个字符
-                    chars.next();
                 }
                 out.push(' ');
             }
@@ -170,5 +156,17 @@ mod tests {
     fn rejects_outfile_and_load_data() {
         assert!(ensure_read_only("select * from t into outfile '/tmp/a'").is_err());
         assert!(ensure_read_only("load data infile '/tmp/a' into table t").is_err());
+    }
+
+    #[test]
+    fn rejects_select_into_table() {
+        assert!(ensure_read_only("select * into t from x").is_err());
+        assert!(ensure_read_only("select 1 into @v").is_err());
+    }
+
+    #[test]
+    fn backslash_is_not_an_escape_in_guard() {
+        // PostgreSQL 标准字符串里反斜杠是普通字符；不能把它当转义吞掉后面的分号
+        assert!(ensure_read_only("select 'a\\'; drop table t; --' as x").is_err());
     }
 }

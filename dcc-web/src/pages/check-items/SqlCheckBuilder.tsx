@@ -254,9 +254,9 @@ export function SqlCheckBuilder({
     const where = whereClause(kind, conditions);
 
     if (expectKind === 0) {
-      // 明细行是异常样本：取全部列（非文本列在样本里显示 null），只限制行数
-      const limit = Number.isFinite(sampleLimit) ? Math.max(1, Math.trunc(sampleLimit)) : 20;
-      return `select * from ${from}${where} limit ${limit}`;
+      // 明细行是异常样本。这里不能写 limit：样本上限只决定 sample_json 展示几行，
+      // 检测 SQL 的结果行数必须反映真实命中数，否则报警里的 rowCount 会悄悄变小。
+      return `select * from ${from}${where}`;
     }
     if (expectKind === 1) {
       return `select ${castText(kind, 'count(*)')} from ${from}${where}`;
@@ -289,7 +289,6 @@ export function SqlCheckBuilder({
     kind,
     orderColumn,
     orderDirection,
-    sampleLimit,
     selectedTable,
     timeColumn,
     timeFormat,
@@ -539,7 +538,7 @@ export function SqlCheckBuilder({
         </Button>
         <Typography.Text type="secondary">
           {expectKind === 0
-            ? `最多取 ${Math.max(1, sampleLimit)} 行样本`
+            ? `结果全量参与判定，只展示 ${Math.max(1, sampleLimit)} 行样本`
             : expectKind === 3
               ? '生成后请确认判据里的时间单位一致'
               : '判据参数请在上面的规则区配置'}

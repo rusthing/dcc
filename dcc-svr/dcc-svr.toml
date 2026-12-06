@@ -26,8 +26,7 @@ base-url = "http://consul:8500"
 
 [micro-svc.consul.registry]
 
-[web]
-port = 9013
+# 端口由框架分配并登记到注册中心；本机联调用 VITE_PROXY_TARGET 指向真实端口
 
 # 检查中心自身配置（对应 AppConfig::dcc）
 [dcc]
@@ -37,8 +36,9 @@ port = 9013
 # 扫描任务：tick 只决定「多久复盘一次到点检查项」，不是检查项自身的周期
 [dcc.scan]
 #executor-code = "dcc.scan"
-#concurrency = 4                  # 单轮并发执行的检查项数
+#concurrency = 4                  # 单轮并发执行/报警续命的上限
 #history-retention-days = 7       # 运行记录保留天数
+#alarm-renew-timeout-ms = 5000    # 整轮续命的截止时间，超时放弃剩余项并告警
 
 # 计划级配置；整段不写就用默认（表头留空会触发必填字段校验，所以连表头一起注释）
 #[dcc.scan.job]
@@ -51,7 +51,7 @@ port = 9013
 #max-messages = 100000
 #last-only = true
 
-# 报警默认参数：每档严重程度对应一条事件策略，首次启动自动登记（只补不改）
+# 报警默认参数：异常与执行失败共用一条事件策略，按严重程度分级别规则，首次启动自动登记（只补不改）
 [dcc.alarm]
 #event-source-code = "dcc"
 #event-source-name = "数据检查"
@@ -60,7 +60,9 @@ port = 9013
 
 # 数据源连接串加密（AES-256-GCM）：32 字节的 base64
 #
-# 这个值必须换成你自己的，且**不要进 git**（生产以配置中心为准）。换过密钥后
-# 旧密文解不开，需要在数据源页面把连接串重新保存一遍。
+# 必须由配置中心/环境变量注入自己的随机 key，不要写进 git。仓库里出现过的
+# 样例弱 key 会被启动时直接拒绝；本地开发确需使用才显式配 allow-dev-key=true。
+# 换 key 后旧密文解不开，必须在数据源页面重新保存一遍连接串。
 [dcc.security]
-datasource-key = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+datasource-key = ""
+allow-dev-key = false

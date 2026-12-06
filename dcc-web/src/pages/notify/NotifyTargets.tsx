@@ -1,26 +1,19 @@
 /**
  * # 报警通知目标
  *
- * 接收人属于消息中心，dcc 不存字段；这里只是把 msg-svr 的「消息目标」搬到检查项
- * 页面里，方便运营顺手维护。改动直接落 msg，和消息中心是同一份数据。
+ * 接收人属于消息中心，dcc 不存字段；这里只把 msg-svr 的「消息目标」入口搬到
+ * 控制台，方便运营顺手维护。改动直接落 msg，和消息中心是同一份数据。
  *
- * 异常报警按严重程度映射到 4 条 msg 消息；执行失败固定走 `dcc.check.error`，
- * 所有检查项共用。因此同一严重程度的检查项共享一组目标，不是每条检查项一份。
+ * 后端只有一条事件 `dcc.check.breach`：数据不符合预期与执行失败共用它，四档
+ * 严重程度由报警中心的级别规则路由到队列。**所有检查项共享同一组目标**，不是
+ * 每条检查项、也不是每个严重程度一份；不要再按 severity 切事件码。
  */
 
-import { App, Alert, Button, Empty, Form, Input, Select, Space, Table, Tag, Typography } from 'antd';
+import { App, Alert, Button, Empty, Form, Input, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
 import { Modal } from '../../lib/federated-overlay';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { msgApi, type MsgChannelRow, type MsgMessageRow, type MsgMessageTargetRow, type MsgTargetCategoryRow, type MsgTargetCategoryChannelRow, type MsgMessageTargetChannelRow } from '../../api/msg';
-import { SEVERITY_LABEL } from '../../dic';
-
-const BREACH_CODES = [
-  'dcc.check.breach.general',
-  'dcc.check.breach.major',
-  'dcc.check.breach.severe',
-  'dcc.check.breach.urgent',
-] as const;
-const ERROR_CODE = 'dcc.check.error';
+import { DCC_BREACH_EVENT_CODE } from '../../dic';
 
 interface FormValues {
   targetCategoryId: string;
@@ -28,15 +21,11 @@ interface FormValues {
   channelIds: string[];
 }
 
-interface Props {
-  severity?: number;
-}
-
-export function NotifyTargets({ severity }: Props) {
+export function NotifyTargets() {
   const { message: toast } = App.useApp();
   const [form] = Form.useForm<FormValues>();
-  const [messages, setMessages] = useState<Record<string, MsgMessageRow | null>>({});
-  const [targets, setTargets] = useState<Record<string, MsgMessageTargetRow[]>>({});
+  const [message, setMessage] = useState<MsgMessageRow | null>(null);
+  const [targets, setTargets] = useState<MsgMessageTargetRow[]>([]);
   const [categories, setCategories] = useState<MsgTargetCategoryRow[]>([]);
   const [channels, setChannels] = useState<MsgChannelRow[]>([]);
   const [categoryChannels, setCategoryChannels] = useState<MsgTargetCategoryChannelRow[]>([]);
@@ -46,49 +35,32 @@ export function NotifyTargets({ severity }: Props) {
   const [editing, setEditing] = useState<{ message: MsgMessageRow; target?: MsgMessageTargetRow } | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const sev = Math.min(3, Math.max(0, severity ?? 2));
-  const breachCode = BREACH_CODES[sev];
-  const activeCodes = useMemo(() => [breachCode, ERROR_CODE], [breachCode]);
-
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [cats, chans, catChans, binds, messageRows] = await Promise.all([
+      const [cats, chans, catChans, binds, msg] = await Promise.all([
         msgApi.categories(),
         msgApi.channels(),
         msgApi.categoryChannels(),
         msgApi.bindings(),
-        Promise.all(activeCodes.map((code) => msgApi.messageByEventCode(code))),
+        msgApi.messageByEventCode(DCC_BREACH_EVENT_CODE),
       ]);
       setCategories(cats);
       setChannels(chans);
       setCategoryChannels(catChans);
       setBindings(binds);
-      const messageMap: Record<string, MsgMessageRow | null> = {};
-      activeCodes.forEach((code, index) => {
-        messageMap[code] = messageRows[index];
-      });
-      setMessages(messageMap);
-      const targetPairs = await Promise.all(
-        activeCodes.map(async (code) => {
-          const msg = messageMap[code];
-          if (!msg) return [code, []] as const;
-          return [code, await msgApi.targets(msg.id)] as const;
-        }),
-      );
-      const targetMap: Record<string, MsgMessageTargetRow[]> = {};
-      for (const [code, rows] of targetPairs) targetMap[code] = [...rows];
-      setTargets(targetMap);
-      if (activeCodes.some((code) => !messageMap[code])) {
-        setError('msg 里缺少对应的事件消息，先确认 msg 的初始化数据是否已登记 dcc 事件。');
+      setMessage(msg);
+      setTargets(msg ? await msgApi.targets(msg.id) : []);
+      if (!msg) {
+        setError(`msg 里缺少事件 ${DCC_BREACH_EVENT_CODE} 的消息，请先执行 msg 的 20261206000000_dcc_check_event.sql 迁移。`);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
-  }, [activeCodes]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -106,14 +78,16 @@ export function NotifyTargets({ severity }: Props) {
     [bindings, channelById],
   );
 
-  const openAdd = (msg: MsgMessageRow) => {
-    setEditing({ message: msg });
+  const openAdd = () => {
+    if (!message) return;
+    setEditing({ message });
     form.resetFields();
     form.setFieldsValue({ targetCategoryId: '', targetId: '', channelIds: [] });
   };
 
-  const openEdit = (msg: MsgMessageRow, target: MsgMessageTargetRow) => {
-    setEditing({ message: msg, target });
+  const openEdit = (target: MsgMessageTargetRow) => {
+    if (!message) return;
+    setEditing({ message, target });
     form.resetFields();
     form.setFieldsValue({
       targetCategoryId: String(target.targetCategoryId),
@@ -171,20 +145,25 @@ export function NotifyTargets({ severity }: Props) {
     }
   };
 
-  const section = (title: string, code: string, note: string) => {
-    const msg = messages[code];
-    const rows = targets[code] ?? [];
-    return (
+  return (
+    <div>
+      <Alert
+        type="info"
+        showIcon
+        className="dcc-form-note"
+        message="这组目标影响所有检查项，不只是当前这一条。"
+        description="异常报警与执行失败共用同一条消息；严重程度由报警中心的级别规则路由到不同队列。这里只维护接收目标，模板与合并窗口请到报警中心修改。"
+      />
+      {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
       <div style={{ marginBottom: 20 }}>
         <Space style={{ marginBottom: 8 }} wrap>
-          <Typography.Text strong>{title}</Typography.Text>
-          <Typography.Text type="secondary" className="dcc-mono" style={{ fontSize: 12 }}>{code}</Typography.Text>
-          {msg && <Button size="small" onClick={() => openAdd(msg)}>新增目标</Button>}
+          <Typography.Text strong>数据检查异常 · 全部严重程度共用</Typography.Text>
+          <Typography.Text type="secondary" className="dcc-mono" style={{ fontSize: 12 }}>{DCC_BREACH_EVENT_CODE}</Typography.Text>
+          {message && <Button size="small" onClick={openAdd}>新增目标</Button>}
         </Space>
-        <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>{note}</Typography.Text>
-        {!msg ? (
-          <Alert type="warning" showIcon message={`msg 中找不到事件 ${code}`} />
-        ) : rows.length === 0 ? (
+        {!message ? (
+          <Alert type="warning" showIcon message={`msg 中找不到事件 ${DCC_BREACH_EVENT_CODE}`} />
+        ) : targets.length === 0 ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有消息目标，这条报警不会发给任何人" />
         ) : (
           <Table<MsgMessageTargetRow>
@@ -192,7 +171,7 @@ export function NotifyTargets({ severity }: Props) {
             size="small"
             loading={loading}
             pagination={false}
-            dataSource={rows}
+            dataSource={targets}
             columns={[
               {
                 title: '目标类别',
@@ -218,11 +197,13 @@ export function NotifyTargets({ severity }: Props) {
               },
               {
                 title: '操作',
-                width: 120,
+                width: 140,
                 render: (_, row) => (
                   <Space size={4}>
-                    <Button size="small" onClick={() => openEdit(msg, row)}>编辑</Button>
-                    <Button size="small" danger onClick={() => void removeTarget(row)}>删除</Button>
+                    <Button size="small" onClick={() => openEdit(row)}>编辑</Button>
+                    <Popconfirm title="确认删除这个消息目标？" description="删除后立即生效，所有检查项都会少一个接收目标。" onConfirm={() => void removeTarget(row)}>
+                      <Button size="small" danger>删除</Button>
+                    </Popconfirm>
                   </Space>
                 ),
               },
@@ -230,29 +211,6 @@ export function NotifyTargets({ severity }: Props) {
           />
         )}
       </div>
-    );
-  };
-
-  return (
-    <div>
-      <Alert
-        type="info"
-        showIcon
-        className="dcc-form-note"
-        message="接收人配置在消息中心，dcc 不另存一份。"
-        description="下面直接读写 msg-svr 的消息目标；同一严重程度的检查项共用一组目标，改完立即生效，不需要保存检查项。"
-      />
-      {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
-      {section(
-        `异常报警 · ${SEVERITY_LABEL[sev as 0 | 1 | 2 | 3]}`,
-        breachCode,
-        '该严重程度的检查项共享这组目标。',
-      )}
-      {section(
-        '执行失败 · 固定严重',
-        ERROR_CODE,
-        'SQL 报错、连接失败、超时都会走这条；所有检查项共享，单独配一份。',
-      )}
       <Modal
         open={!!editing}
         title={editing?.target ? '编辑消息目标' : '新增消息目标'}

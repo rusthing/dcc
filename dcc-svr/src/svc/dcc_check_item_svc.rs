@@ -23,7 +23,8 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
-use std::collections::HashMap;
+use sqlx::{Acquire, Executor};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -121,9 +122,6 @@ impl DccCheckItemSvc {
         if let Some(sql) = modify_dto.check_sql.as_deref() {
             ensure_read_only(sql).map_err(invalid)?;
         }
-        if let Some(id) = modify_dto.datasource_id {
-            ensure_datasource(id.0, db).await?;
-        }
         if let Some(ms) = modify_dto.interval_ms {
             ensure_interval_multiple(ms.0)?;
         }
@@ -145,6 +143,17 @@ impl DccCheckItemSvc {
         } else {
             None
         };
+
+        // 停用的数据源只拦「新引用」：已绑定的检查项仍允许改名称、改周期，
+        // 否则停用一个库会连带把它名下的规则全部锁成只读。
+        if let Some(id) = modify_dto.datasource_id {
+            let same = existing
+                .as_ref()
+                .is_some_and(|row| row.datasource_id == i64::try_from(id.0).unwrap_or(i64::MAX));
+            if !same {
+                ensure_datasource(id.0, db).await?;
+            }
+        }
 
         let mut parsed_rule = None;
         // 判据是「类型 + 参数」一份数据，只改其中一个也必须一起重新解析：
@@ -201,19 +210,25 @@ impl DccCheckItemSvc {
 
     /// # 立即执行
     ///
-    /// 不等周期，逐条跑一次并照常落库、照常报警（下一轮 tick 会把报警续上）。
-    pub async fn run_now(dto: DccCheckRunDto) -> Result<Ro<String>, SvcError> {
+    /// 不等周期，逐条跑一次并照常落库、照常报警。停用项不执行；手动执行不改
+    /// `next_check_ms`，只是「看一眼现在」，不会把原定周期整体后推。
+    pub async fn run_now(dto: DccCheckRunDto, operator: u64) -> Result<Ro<String>, SvcError> {
         let db = get_db_conn()?;
         let now = now_ms();
         let mut ok = 0usize;
         let mut failed = 0usize;
+        let mut skipped = 0usize;
         for id in dto.ids {
             match ItemEntity::find_by_id(i64::try_from(id.0).unwrap_or(i64::MAX))
                 .one(db.as_ref())
                 .await
                 .map_err(db_err)?
             {
-                Some(item) => match Self::check_one(&item, now).await {
+                Some(item) if !item.enabled => {
+                    skipped += 1;
+                    warn!("检查项<{}> 已停用，立即执行跳过", item.code);
+                }
+                Some(item) => match Self::check_one(&item, now, true, operator).await {
                     Ok(()) => ok += 1,
                     Err(e) => {
                         failed += 1;
@@ -226,10 +241,13 @@ impl DccCheckItemSvc {
                 }
             }
         }
-        Ok(
-            Ro::success(format!("执行完成：成功 {ok} 条，失败 {failed} 条"))
-                .extra(Some(format!("ok={ok};failed={failed}"))),
-        )
+        let detail = format!("成功 {ok} 条，失败 {failed} 条，跳过停用 {skipped} 条");
+        if failed > 0 || skipped > 0 {
+            // 前端统一按 Ro.result != 1 走错误提示，不再弹绿色「执行完成」
+            Ok(Ro::fail(format!("立即执行未全部完成：{detail}")).detail(Some(detail)))
+        } else {
+            Ok(Ro::success(format!("执行完成：{detail}")))
+        }
     }
 
     /// # 试跑已保存的检查项
@@ -257,6 +275,13 @@ impl DccCheckItemSvc {
             .await
             .map_err(db_err)?
             .ok_or_else(|| SvcError::NotFound(format!("数据源 {} 不存在", item.datasource_id)))?;
+        if !ds.enabled {
+            return Ok(test_error(
+                format!("数据源<{}> 已停用，试跑未执行", ds.name),
+                started,
+                now,
+            ));
+        }
 
         let pool = match pool_for(&ds).await {
             Ok(pool) => pool,
@@ -329,14 +354,29 @@ impl DccCheckItemSvc {
         }
     }
 
-    /// # 静默
+    /// # 静默 / 取消静默
     ///
-    /// 只改 `silence_until_ms`：到点前报警照常落库/合并，但不发通知。
-    pub async fn silence(dto: DccCheckSilenceDto) -> Result<Ro<DccCheckItemVo>, SvcError> {
-        let mut modify_dto = DccCheckItemModifyDto::default();
-        modify_dto.id = Some(dto.id);
-        modify_dto.silence_until_ms = Some(Some(U64(dto.silence_until_ms)));
-        modify_dto.remark = Some(dto.remark);
+    /// 只改 `silence_until_ms`：到点前报警照常落库/合并，但不发通知。取消时明确
+    /// 写 NULL，不能靠填一个过去时间「假装取消」。
+    pub async fn silence(
+        dto: DccCheckSilenceDto,
+        operator: U64,
+    ) -> Result<Ro<DccCheckItemVo>, SvcError> {
+        let silence_until = if dto.cancel {
+            Some(None)
+        } else {
+            if dto.silence_until_ms <= now_ms() {
+                return Err(invalid("静默截止时间必须晚于当前时间"));
+            }
+            Some(Some(U64(dto.silence_until_ms)))
+        };
+        let modify_dto = DccCheckItemModifyDto {
+            id: Some(dto.id),
+            _current_user_id: operator,
+            silence_until_ms: silence_until,
+            remark: Some(dto.remark),
+            ..Default::default()
+        };
         Self::modify::<DatabaseConnection>(modify_dto, None).await
     }
 
@@ -505,14 +545,28 @@ impl DccCheckItemSvc {
 
         let items: Vec<ItemModel> = ItemEntity::find().all(db.as_ref()).await?;
         let states = StateEntity::find().all(db.as_ref()).await.map_err(db_err)?;
+        // 「停用数据源」必须是服务端语义：整轮扫描连池都不为它建，存量检查项
+        // 不再产生运行记录，也不再续命报警。
+        let enabled_ds_ids: HashSet<i64> = DsEntity::find()
+            .filter(DsColumn::Enabled.eq(true))
+            .all(db.as_ref())
+            .await?
+            .into_iter()
+            .map(|ds| ds.id)
+            .collect();
         let state_map: HashMap<i64, i64> = states
             .iter()
             .map(|s| (s.item_id, s.next_check_ms))
             .collect();
 
         let mut due = Vec::new();
+        let mut skipped_by_ds = 0usize;
         for item in &items {
             if !item.enabled {
+                continue;
+            }
+            if !enabled_ds_ids.contains(&item.datasource_id) {
+                skipped_by_ds += 1;
                 continue;
             }
             // 没有状态 = 新检查项，第一轮就执行
@@ -529,7 +583,7 @@ impl DccCheckItemSvc {
             let permit = semaphore.clone().acquire_owned().await?;
             set.spawn(async move {
                 let _permit = permit;
-                Self::check_one(&item, now).await
+                Self::check_one(&item, now, false, SYS_OPERATOR_USER_ID).await
             });
         }
 
@@ -549,15 +603,25 @@ impl DccCheckItemSvc {
             }
         }
 
-        Self::renew_alarms(&items, now).await?;
+        Self::renew_alarms(&items, &enabled_ds_ids, now).await?;
         Self::cleanup_orphan_states(db.as_ref(), &items).await?;
         Self::cleanup_history(db.as_ref(), now_i, config.scan.history_retention_days).await?;
 
-        Ok(format!("本轮执行 {executed} 项，失败 {failed} 项"))
+        Ok(format!(
+            "本轮执行 {executed} 项，失败 {failed} 项，数据源停用跳过 {skipped_by_ds} 项"
+        ))
     }
 
     /// # 执行一个检查项
-    async fn check_one(item: &ItemModel, now: u64) -> anyhow::Result<()> {
+    ///
+    /// `manual=true` 表示用户主动「立即执行」：照常落运行记录与状态，但不动
+    /// `next_check_ms`，避免把周期任务整体后推。
+    async fn check_one(
+        item: &ItemModel,
+        now: u64,
+        manual: bool,
+        operator: u64,
+    ) -> anyhow::Result<()> {
         let started = now_ms();
         let db = get_db_conn()?;
 
@@ -574,10 +638,28 @@ impl DccCheckItemSvc {
                 now,
                 elapsed_ms(started),
                 Some(message.as_str()),
+                manual,
+                operator,
             )
             .await?;
             return Ok(());
         };
+        if !ds.enabled {
+            // 手动执行也要给明确原因，不能让用户以为「跑了但没异常」。
+            let outcome = error_outcome(format!("数据源<{}> 已停用，检查未执行", ds.name));
+            let message = outcome.error_text();
+            Self::persist(
+                item,
+                &outcome,
+                now,
+                elapsed_ms(started),
+                Some(message.as_str()),
+                manual,
+                operator,
+            )
+            .await?;
+            return Ok(());
+        }
 
         let pool = match pool_for(&ds).await {
             Ok(pool) => pool,
@@ -590,6 +672,8 @@ impl DccCheckItemSvc {
                     now,
                     elapsed_ms(started),
                     Some(message.as_str()),
+                    manual,
+                    operator,
                 )
                 .await?;
                 return Ok(());
@@ -623,6 +707,8 @@ impl DccCheckItemSvc {
             now,
             elapsed_ms(started),
             error_msg.as_deref(),
+            manual,
+            operator,
         )
         .await?;
         Ok(())
@@ -635,10 +721,12 @@ impl DccCheckItemSvc {
         now: u64,
         duration_ms: i32,
         error_msg: Option<&str>,
+        manual: bool,
+        operator: u64,
     ) -> anyhow::Result<()> {
         let db = get_db_conn()?;
         let now_i = i64::try_from(now).unwrap_or(i64::MAX);
-        let operator = SYS_OPERATOR_USER_ID as i64;
+        let operator = i64::try_from(operator).unwrap_or(0);
 
         let prev = StateEntity::find()
             .filter(StateColumn::ItemId.eq(item.id))
@@ -698,6 +786,15 @@ impl DccCheckItemSvc {
         };
 
         let prev_last_ok = prev.as_ref().and_then(|p| p.last_ok_ms);
+        // 手动执行只更新「这次看到什么」，不改调度：有状态就沿用原值，没有状态
+        // 就让下一轮 tick 立刻把它当作到点项，而不是凭空排出一个新周期。
+        let next_check_ms = if manual {
+            prev.as_ref()
+                .map(|p| p.next_check_ms)
+                .unwrap_or(now_i)
+        } else {
+            now_i.saturating_add(item.interval_ms)
+        };
         match prev {
             Some(prev) => {
                 let mut active: StateActiveModel = prev.into_active_model();
@@ -709,7 +806,7 @@ impl DccCheckItemSvc {
                     prev_last_ok
                 });
                 active.last_run_ms = Set(Some(now_i));
-                active.next_check_ms = Set(now_i.saturating_add(item.interval_ms));
+                active.next_check_ms = Set(next_check_ms);
                 active.breach_count = Set(breach_count);
                 active.recovered_ms = Set(recovered_ms);
                 active.actual_json = Set(Some(outcome.actual_json.clone()));
@@ -727,7 +824,7 @@ impl DccCheckItemSvc {
                     breach_since_ms: Set(breach_since_ms),
                     last_ok_ms: Set((outcome.status == CheckStatus::Normal).then_some(now_i)),
                     last_run_ms: Set(Some(now_i)),
-                    next_check_ms: Set(now_i.saturating_add(item.interval_ms)),
+                    next_check_ms: Set(next_check_ms),
                     breach_count: Set(breach_count),
                     last_alert_ms: Set(None),
                     recovered_ms: Set(recovered_ms),
@@ -748,13 +845,41 @@ impl DccCheckItemSvc {
     /// # 异常续命：每轮按最新状态重报一次
     ///
     /// 只报「启用中」的检查项：停用/删除后立刻停止上报，报警中心窗口到期自动
-    /// 销警；这也是停用检查项的恢复语义。
-    async fn renew_alarms(items: &[ItemModel], now: u64) -> anyhow::Result<()> {
+    /// 销警；这也是停用检查项的恢复语义。数据源停用同理——不再扫描的项也不该
+    /// 继续续命，否则页面上「已停用」和持续报警会同时成立。
+    async fn renew_alarms(
+        items: &[ItemModel],
+        enabled_ds_ids: &HashSet<i64>,
+        now: u64,
+    ) -> anyhow::Result<()> {
         let db = get_db_conn()?;
         let states = StateEntity::find().all(db.as_ref()).await.map_err(db_err)?;
         let item_map: HashMap<i64, &ItemModel> = items.iter().map(|i| (i.id, i)).collect();
+        // 数据源名一次查全：报警中心抖动时每条都要再查元库，会把扫描轮次拖爆。
+        let ds_names: HashMap<i64, String> = DsEntity::find()
+            .all(db.as_ref())
+            .await
+            .map_err(db_err)?
+            .into_iter()
+            .map(|ds| (ds.id, ds.name))
+            .collect();
         let now_i = i64::try_from(now).unwrap_or(i64::MAX);
+        let scan = get_app_config()?.dcc.scan.clone();
+        let concurrency = usize::try_from(scan.concurrency.max(1)).unwrap_or(4);
+        let deadline = Duration::from_millis(scan.alarm_renew_timeout_ms.max(100));
 
+        // 一条报警任务需要的全部信息都在这里，避免把 `&StateModel` 借进 spawn。
+        type AlarmJob = (
+            ItemModel,
+            CheckStatus,
+            String,
+            Option<String>,
+            i64,
+            Option<String>,
+            Option<String>,
+            StateActiveModel,
+        );
+        let mut jobs: Vec<AlarmJob> = Vec::new();
         for state in states {
             let Some(status) = CheckStatus::from_i16(state.status) else {
                 continue;
@@ -765,38 +890,87 @@ impl DccCheckItemSvc {
             let Some(item) = item_map.get(&state.item_id) else {
                 continue;
             };
-            if !item.enabled {
+            if !item.enabled || !enabled_ds_ids.contains(&item.datasource_id) {
                 continue;
             }
-
             let row_count = state
                 .actual_json
                 .as_deref()
                 .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
                 .and_then(|v| v.get("rowCount").and_then(serde_json::Value::as_i64))
                 .unwrap_or(0);
-
-            if let Err(e) = DccAlarmUtils::send(
-                item,
+            let actual = state
+                .actual_json
+                .clone()
+                .unwrap_or_else(|| "{}".to_string());
+            let sample = state.sample_json.clone();
+            let error_msg = state.error_msg.clone();
+            let active: StateActiveModel = state.into_active_model();
+            jobs.push((
+                (*item).clone(),
                 status,
-                state.actual_json.as_deref().unwrap_or("{}"),
-                state.sample_json.as_deref(),
+                actual,
+                sample,
                 row_count,
-                state.error_msg.as_deref(),
-            )
-            .await
-            {
-                warn!("检查项<{}> 报警上报失败: {e:#}", item.code);
-                continue;
-            }
-
-            let mut active: StateActiveModel = state.into_active_model();
-            active.last_alert_ms = Set(Some(now_i));
-            active.updater_id = Set(SYS_OPERATOR_USER_ID as i64);
-            active.update_ms = Set(now_i);
-            active.update(db.as_ref()).await?;
+                error_msg,
+                ds_names.get(&item.datasource_id).cloned(),
+                active,
+            ));
         }
-        Ok(())
+
+        let mut tasks = JoinSet::new();
+        let send_all = async {
+            let mut next = 0usize;
+            while next < jobs.len() || !tasks.is_empty() {
+                while tasks.len() < concurrency && next < jobs.len() {
+                    let (item, status, actual, sample, row_count, error, ds_name, active) =
+                        jobs[next].clone();
+                    next += 1;
+                    tasks.spawn(async move {
+                        let result = DccAlarmUtils::send(
+                            &item,
+                            status,
+                            &actual,
+                            sample.as_deref(),
+                            row_count,
+                            error.as_deref(),
+                            ds_name.as_deref(),
+                        )
+                        .await;
+                        (item.code, active, result)
+                    });
+                }
+                if let Some(joined) = tasks.join_next().await {
+                    match joined {
+                        Ok((code, mut active, Ok(()))) => {
+                            active.last_alert_ms = Set(Some(now_i));
+                            active.updater_id = Set(SYS_OPERATOR_USER_ID as i64);
+                            active.update_ms = Set(now_i);
+                            active.update(db.as_ref()).await?;
+                            let _ = code;
+                        }
+                        Ok((code, _, Err(e))) => {
+                            warn!("检查项<{code}> 报警上报失败: {e:#}");
+                        }
+                        Err(e) => warn!("报警续命任务异常: {e}"),
+                    }
+                }
+            }
+            Ok::<(), anyhow::Error>(())
+        };
+
+        match tokio::time::timeout(deadline, send_all).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(e),
+            Err(_) => {
+                tasks.abort_all();
+                warn!(
+                    "报警续命超过 {}ms，放弃剩余项；下一轮会按状态表重试",
+                    deadline.as_millis()
+                );
+                Ok(())
+            }
+        }
     }
 
     /// # 清理已删除检查项留下的状态行
@@ -969,14 +1143,17 @@ async fn precheck_sql<C: ConnectionTrait>(id: u64, sql: &str, db: &C) -> Result<
 }
 
 async fn ensure_datasource<C: ConnectionTrait>(id: u64, db: &C) -> Result<(), SvcError> {
-    let exists = DsEntity::find()
+    let enabled = DsEntity::find()
         .filter(DsColumn::Id.eq(i64::try_from(id).unwrap_or(i64::MAX)))
+        .filter(DsColumn::Enabled.eq(true))
         .one(db)
         .await
         .map_err(db_err)?
         .is_some();
-    if !exists {
-        return Err(invalid(format!("数据源 {id} 不存在，请先在数据源页面维护")));
+    if !enabled {
+        return Err(invalid(format!(
+            "数据源 {id} 不存在或已停用，请先在数据源页面启用后再引用"
+        )));
     }
     Ok(())
 }
@@ -994,8 +1171,45 @@ async fn run_sql(
     let timeout = Duration::from_millis(u64::try_from(timeout_ms).unwrap_or(100).max(100));
     let sql = sql.to_string();
     let pool = pool.clone();
-    let mut handle =
-        tokio::spawn(async move { sqlx::query(sqlx::AssertSqlSafe(sql)).fetch_all(&pool).await });
+    // 方言差异只在「怎么把事务切成只读」这一步，查询本身仍然共用 Any API。
+    let scheme = pool.connect_options().database_url.scheme().to_string();
+    let mut handle = tokio::spawn(async move {
+        let mut conn = pool.acquire().await?;
+        match scheme.as_str() {
+            "postgres" | "postgresql" => {
+                let mut tx = conn.begin().await?;
+                tx.execute("SET TRANSACTION READ ONLY").await?;
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .fetch_all(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                Ok(rows)
+            }
+            // MySQL 的 SET TRANSACTION 只作用于下一条事务，必须在 begin 之前下
+            "mysql" | "mariadb" => {
+                conn.execute("SET TRANSACTION READ ONLY").await?;
+                let mut tx = conn.begin().await?;
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .fetch_all(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                Ok(rows)
+            }
+            // SQLite 没有事务级 READ ONLY；连接串在池层已被改成 mode=ro，这里
+            // 再用 query_only 加一层，事务回滚时也会一并撤销。
+            "sqlite" => {
+                let mut tx = conn.begin().await?;
+                tx.execute("PRAGMA query_only = ON").await?;
+                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .fetch_all(&mut *tx)
+                    .await?;
+                tx.execute("PRAGMA query_only = OFF").await?;
+                tx.commit().await?;
+                Ok(rows)
+            }
+            other => anyhow::bail!("不支持的数据源协议 `{other}`"),
+        }
+    });
     match tokio::time::timeout(timeout, &mut handle).await {
         Ok(Ok(Ok(rows))) => Ok(rows),
         Ok(Ok(Err(e))) => Err(anyhow!("SQL 执行失败: {e}")),

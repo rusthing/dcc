@@ -19,8 +19,9 @@ function normalizeBase(raw?: string): string {
 /**
  * # Vite 配置
  *
- * 开发态把 `/dcc/**` 反代到 dcc-svr（默认 127.0.0.1:9013，见 `dcc-svr.toml`
- * 的 `[web] port`）；生产态由网关做同样的转发。
+ * 开发态把 `/dcc/**` 反代到 dcc-svr：端口由框架随机分配并登记到注册中心，
+ * 本机联调从启动日志/注册中心取真实端口，写进 `VITE_PROXY_TARGET`；生产态由
+ * 网关做同样的转发。
  */
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');

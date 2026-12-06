@@ -57,6 +57,7 @@ pub async fn pool_for(ds: &DatasourceModel) -> anyhow::Result<Pool<Any>> {
     }
 
     let url = decrypt(&ds.url)?;
+    let url = read_only_url(&url)?;
     let pool = AnyPoolOptions::new()
         .max_connections(u32::try_from(ds.max_conns.max(1)).unwrap_or(1))
         .acquire_timeout(Duration::from_millis(
@@ -77,10 +78,54 @@ pub async fn pool_for(ds: &DatasourceModel) -> anyhow::Result<Pool<Any>> {
     Ok(pool)
 }
 
+/// # 把连接串收敛成只读连接
+///
+/// PostgreSQL / MySQL 的只读靠执行时的事务语句兜底；SQLite 没有事务级只读，
+/// 只能在打开文件时用 `mode=ro`。图形编辑保存的 `mode=rwc` 允许建新文件，但
+/// 扫描池绝不能借这个权限写业务库。
+fn read_only_url(url: &str) -> anyhow::Result<String> {
+    if !url.starts_with("sqlite:") {
+        return Ok(url.to_string());
+    }
+    let mut parsed = url::Url::parse(url)
+        .map_err(|e| anyhow::anyhow!("SQLite 连接串格式不正确: {e}"))?;
+    if parsed.scheme() != "sqlite" {
+        anyhow::bail!("SQLite 数据源必须使用 sqlite:// 连接串");
+    }
+    let mut query: Vec<(String, String)> = parsed
+        .query_pairs()
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .filter(|(key, _)| key != "mode")
+        .collect();
+    query.push(("mode".to_string(), "ro".to_string()));
+    parsed.set_query(None);
+    for (key, value) in query {
+        parsed.query_pairs_mut().append_pair(&key, &value);
+    }
+    Ok(parsed.to_string())
+}
+
 /// # 丢弃某个数据源的连接池
 ///
 /// 删除数据源或确认连接串换过时调用；正常改配置靠 `updated_ms` 自动重建，
 /// 不需要调用它。
 pub async fn evict(id: i64) {
     pools().write().await.remove(&id);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sqlite_scan_pool_is_read_only() {
+        let url = read_only_url("sqlite:///data/check.db?mode=rwc").unwrap();
+        assert_eq!(url, "sqlite:///data/check.db?mode=ro");
+    }
+
+    #[test]
+    fn other_dialects_are_untouched() {
+        let url = "postgres://readonly:secret@localhost/dcc";
+        assert_eq!(read_only_url(url).unwrap(), url);
+    }
 }

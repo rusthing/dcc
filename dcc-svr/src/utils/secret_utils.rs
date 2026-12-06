@@ -13,6 +13,7 @@ use aes_gcm::{AeadCore, Aes256Gcm, KeyInit, Nonce};
 use aes_gcm::aead::OsRng;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::sync::OnceLock;
+use tracing::warn;
 
 static DATASOURCE_KEY: OnceLock<[u8; 32]> = OnceLock::new();
 
@@ -22,6 +23,9 @@ static DATASOURCE_KEY: OnceLock<[u8; 32]> = OnceLock::new();
 /// 「连接串明文落库」的状态上。
 pub fn setup_secret_key(config: &SecurityConfig) -> anyhow::Result<()> {
     let key = config.decode_key()?;
+    if config.allow_dev_key {
+        warn!("[dcc.security] allow-dev-key=true：当前允许使用弱 key，仅限本地开发，禁止带入生产");
+    }
     DATASOURCE_KEY
         .set(key)
         .map_err(|_| anyhow::anyhow!("数据源主密钥重复初始化"))?;

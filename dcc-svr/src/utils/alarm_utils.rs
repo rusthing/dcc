@@ -3,10 +3,10 @@
 //! 检查中心不自己发通知：报警中心（alarm-svr）负责合并、级别、模板渲染，消息
 //! 中心负责投递。这里只做两件事：
 //!
-//! 1. **启动登记**：事件来源 + 两条策略（数据不符合预期 / 执行失败），只补不改
-//!    （模板与窗口是运营数据）。数据不符合预期只登记 **一条** 策略：四档严重
-//!    程度不是四个事件，而是同一事件按级别路由——策略的级别与队列都留空，改由
-//!    级别规则把每个级别接到对应队列，触发时再按检查项严重程度把级别带上去；
+//! 1. **启动登记**：事件来源 + 一条策略（数据不符合预期与执行失败共用），只补
+//!    不改（模板与窗口是运营数据）。四档严重程度不是四个事件，而是同一事件按
+//!    级别路由——策略的级别与队列都留空，改由级别规则把每个级别接到对应队列，
+//!    触发时再按检查项严重程度把级别带上去；
 //! 2. **每轮上报**：异常持续期间，每轮用最新的扫描时刻重报一次——合并窗口内
 //!    合并成一条报警，这是「续命」；数据恢复后不再上报，窗口到期由报警中心的
 //!    恢复任务自动销警。**恢复没有独立接口，也不需要**。
@@ -18,7 +18,6 @@
 use crate::config::DccAlarmConfig;
 use crate::dic::{CheckSeverity, CheckStatus};
 use crate::mo::dcc_check_item::Model as ItemModel;
-use crate::mo::dcc_datasource::Entity as DsEntity;
 use crate::utils::expect_utils::describe_expectation;
 use alarm_api::dto::{
     AlarmAlertLevelQueryDto, AlarmEventPolicyAddDto, AlarmEventPolicyAddWithRulesDto,
@@ -31,7 +30,6 @@ use alarm_api_client::{
 };
 use robotech::api::{RO_CODE_WARNING_DUPLICATE_KEY, U64};
 use robotech::cst::user_id_cst::SYS_OPERATOR_USER_ID;
-use robotech::db::get_db_conn;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use tracing::{info, warn};
@@ -141,6 +139,7 @@ impl DccAlarmUtils {
     /// * `sample` - 样本 JSON 文本
     /// * `row_count` - 结果行数
     /// * `error` - 执行失败时的错误信息
+    /// * `datasource_name` - 调用方一次性查好的数据源名，避免每条报警再查元库
     pub async fn send(
         item: &ItemModel,
         status: CheckStatus,
@@ -148,6 +147,7 @@ impl DccAlarmUtils {
         sample: Option<&str>,
         row_count: i64,
         error: Option<&str>,
+        datasource_name: Option<&str>,
     ) -> anyhow::Result<()> {
         let Ok(client) = get_alarm_api_client() else {
             return Ok(());
@@ -176,16 +176,6 @@ impl DccAlarmUtils {
         let silenced = item
             .silence_until_ms
             .is_some_and(|until| i64::try_from(now).unwrap_or(i64::MAX) < until);
-        let datasource_name = match get_db_conn() {
-            Ok(db) => DsEntity::find_by_id(item.datasource_id)
-                .one(db.as_ref())
-                .await
-                .ok()
-                .flatten()
-                .map(|ds| ds.name),
-            Err(_) => None,
-        };
-
         let dto = AlarmEventTriggerDto {
             event_code,
             business_id: u64::try_from(item.id).unwrap_or(0),
@@ -193,7 +183,7 @@ impl DccAlarmUtils {
             trigger_ms: now,
             labels: labels_of(
                 item,
-                datasource_name.as_deref(),
+                datasource_name,
                 severity,
                 status,
                 actual,

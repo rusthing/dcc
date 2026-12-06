@@ -5,8 +5,8 @@
  * 配置」。判据参数全部是结构化控件，页面不再出现 `expect_json` 输入框；图形
  * 生成器只是写 SQL 的助手，生成结果落到同一个 SQL 文本框里，随时可以手改。
  *
- * 表单分四个 tab：基本信息 / 检查规则 / 执行调度 / 报警通知。tab 只负责导航，
- * 所有字段始终挂载，避免未访问过的 tab 不参与校验。
+ * 表单分三个 tab：基本信息 / 检查规则 / 执行调度。tab 只负责导航，所有字段
+ * 始终挂载，避免未访问过的 tab 不参与校验。通知目标是全局配置，在独立页面维护。
  */
 
 import { PlayCircleOutlined } from '@ant-design/icons';
@@ -52,7 +52,6 @@ import {
 import { JsonView } from '../../components/JsonView';
 import { StatusTag } from '../../components/StatusTag';
 import { SqlCheckBuilder } from './SqlCheckBuilder';
-import { NotifyTargets } from './NotifyTargets';
 import {
   AGE_UNITS,
   buildExpectJson,
@@ -78,7 +77,7 @@ export interface CheckItemFormValues {
   remark?: string;
 }
 
-type TabKey = 'basic' | 'rule' | 'schedule' | 'notify';
+type TabKey = 'basic' | 'rule' | 'schedule';
 
 /** 校验失败时把用户带回出错字段所在的 tab */
 const TAB_OF_FIELD: Record<string, TabKey> = {
@@ -91,7 +90,7 @@ const TAB_OF_FIELD: Record<string, TabKey> = {
   rule: 'rule',
   checkSql: 'rule',
   sampleLimit: 'rule',
-  severity: 'notify',
+  severity: 'schedule',
   intervalMs: 'schedule',
   timeoutMs: 'schedule',
 };
@@ -160,7 +159,6 @@ export function CheckItemFormModal({
 
   const datasourceId = Form.useWatch('datasourceId', form);
   const expectKind = Form.useWatch('expectKind', form) as ExpectKind | undefined;
-  const severity = Form.useWatch('severity', form) as number | undefined;
   const scalarOp = Form.useWatch(['rule', 'scalarOp'], form) as CompareOp | undefined;
   const timeFormat = Form.useWatch(['rule', 'timeFormat'], form) as TimeFormat | undefined;
   const sampleLimit = Form.useWatch('sampleLimit', form) as number | undefined;
@@ -304,8 +302,7 @@ export function CheckItemFormModal({
           items={[
             { key: 'basic', label: '基本信息' },
             { key: 'rule', label: '检查规则' },
-            { key: 'schedule', label: '执行调度' },
-            { key: 'notify', label: '报警通知' },
+            { key: 'schedule', label: '执行与报警' },
           ]}
           // 只为 tab 导航；字段全部常驻挂载，否则未访问过的 tab 不会注册校验
           styles={{ body: { display: 'none' } }}
@@ -512,7 +509,7 @@ export function CheckItemFormModal({
             name="sampleLimit"
             label="样本行数上限"
             rules={[{ required: true }]}
-            extra="命中后最多保留多少行写进报警的 sample 字段；图形生成「不应存在」时也作为 SQL 的 limit。只影响样本数量，不改变判据状态；默认 20，最大 200。"
+            extra="命中后最多保留多少行写进报警的 sample 字段；检测 SQL 不加 limit，结果行数与判据都按全量计算。默认 20，最大 200。"
           >
             <InputNumber min={1} max={200} precision={0} style={{ width: '100%' }} />
           </Form.Item>
@@ -657,19 +654,17 @@ export function CheckItemFormModal({
                 <InputNumber min={100} max={60000} step={100} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
+            <Col span={12}>
+              <Form.Item
+                name="severity"
+                label="严重程度"
+                rules={[{ required: true }]}
+                extra="决定报警级别：一般/较重/严重/紧急；接收目标在「通知设置」页统一维护"
+              >
+                <Select options={SEVERITY_OPTIONS} />
+              </Form.Item>
+            </Col>
           </Row>
-        </div>
-
-        <div hidden={activeTab !== 'notify'}>
-          <Form.Item
-            name="severity"
-            label="严重程度"
-            rules={[{ required: true }]}
-            extra="决定报警级别：一般/较重/严重/紧急"
-          >
-            <Select options={SEVERITY_OPTIONS} />
-          </Form.Item>
-          <NotifyTargets severity={severity} />
         </div>
       </Form>
     </Modal>

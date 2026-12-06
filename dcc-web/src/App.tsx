@@ -8,6 +8,7 @@ import Dashboard from './pages/Dashboard';
 import CheckGroupPage from './pages/check-groups';
 import CheckItemPage from './pages/check-items';
 import DatasourcePage from './pages/datasources';
+import NotifyPage from './pages/notify';
 import RunPage from './pages/runs';
 
 /**
@@ -21,6 +22,7 @@ export function AppRoutes() {
         <Route path="datasources" element={<DatasourcePage />} />
         <Route path="check-groups" element={<CheckGroupPage />} />
         <Route path="check-items" element={<CheckItemPage />} />
+        <Route path="notify" element={<NotifyPage />} />
         <Route path="runs" element={<RunPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
