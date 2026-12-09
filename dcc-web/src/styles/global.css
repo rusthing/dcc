@@ -116,6 +116,104 @@ body,
   margin-bottom: 16px;
 }
 
+/* 检查规则：按“数据范围 → 判定条件 → 试跑”排列的任务分区 */
+.dcc-rule-section {
+  padding: 0 0 20px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--dcc-border);
+}
+
+.dcc-rule-section:last-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+
+.dcc-rule-section-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.dcc-rule-section-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
+  border-radius: 6px;
+  background: rgba(22, 119, 255, 0.1);
+  color: #1677ff;
+  font-size: 14px;
+}
+
+.dcc-rule-section-head .ant-typography {
+  display: block;
+}
+
+.dcc-rule-section-head h5.ant-typography {
+  margin: 0 0 3px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.dcc-rule-section-head .ant-typography-secondary {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dcc-rule-section-body {
+  padding-left: 38px;
+}
+
+.dcc-query-mode {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 2px 0 16px;
+}
+
+.dcc-sql-editor textarea {
+  min-height: 190px;
+  line-height: 1.6;
+}
+
+.dcc-sql-footnote {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: -8px;
+  font-size: 12px;
+}
+
+.dcc-sql-footnote .anticon {
+  margin-top: 4px;
+  color: #8c8c8c;
+}
+
+.dcc-rule-summary {
+  margin-top: 4px;
+}
+
+.dcc-rule-summary .ant-alert-message {
+  font-size: 12px;
+}
+
+.dcc-rule-summary .ant-alert-description {
+  font-weight: 500;
+  line-height: 1.7;
+}
+
+@media (max-width: 720px) {
+  .dcc-rule-section-body {
+    padding-left: 0;
+  }
+}
+
 /* 检查项：左树右表 */
 .dcc-split {
   display: grid;

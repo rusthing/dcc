@@ -46,7 +46,8 @@ export interface ParsedRule {
 export function defaultRule(kind: ExpectKind): RuleFormValues {
   switch (kind) {
     case 1:
-      return { countMin: 0, countMax: null };
+      // 不预填 0 / 无上限：非负计数下那相当于「永远正常」，容易让用户误以为已启用检查
+      return { countMin: null, countMax: null };
     case 2:
       return {
         scalarOp: 'eq',
@@ -168,6 +169,55 @@ export function validateRule(kind: ExpectKind, rule?: RuleFormValues): string | 
       return rule.expectSql?.trim() ? null : '结果集一致必须填对比 SQL';
     default:
       return null;
+  }
+}
+
+/** 把当前参数翻译成一句完整的判定口径，放在表单里避免用户心算边界方向 */
+export function describeRule(kind: ExpectKind, rule?: RuleFormValues): string {
+  // 「不应存在」没有参数控件，不能因为 rule 尚未初始化而显示成待填写。
+  if (kind === 0) return '查询返回 0 行时正常；出现任意一行异常明细时判定异常。';
+  if (!rule) return '填写判定条件后，这里会说明何时正常、何时异常。';
+  switch (kind) {
+    case 1: {
+      const min = rule.countMin ?? null;
+      const max = rule.countMax ?? null;
+      if (min === null && max === null) return '尚未设置计数边界；至少填写下限或上限之一。';
+      if (min !== null && max !== null) {
+        return `计数在 ${min}～${max} 内（含边界）时正常；小于 ${min} 或大于 ${max} 时异常。`;
+      }
+      if (min !== null) return `计数大于等于 ${min} 时正常；小于 ${min} 时异常。`;
+      return `计数小于等于 ${max} 时正常；大于 ${max} 时异常。`;
+    }
+    case 2: {
+      const op = rule.scalarOp ?? 'eq';
+      const value = rule.scalarValue?.trim() || '（待填写）';
+      const normal: Record<Exclude<CompareOp, 'between'>, string> = {
+        eq: `等于 ${value}`,
+        ne: `不等于 ${value}`,
+        gt: `大于 ${value}`,
+        gte: `大于等于 ${value}`,
+        lt: `小于 ${value}`,
+        lte: `小于等于 ${value}`,
+      };
+      if (op === 'between') {
+        const min = rule.scalarMin?.trim();
+        const max = rule.scalarMax?.trim();
+        if (!min && !max) return '尚未设置区间边界；至少填写一个边界。';
+        if (min && max) return `实际数字在 ${min}～${max} 内（含端点）时正常；超出区间时异常。`;
+        if (min) return `实际数字大于等于 ${min} 时正常；小于 ${min} 时异常。`;
+        return `实际数字小于等于 ${max} 时正常；大于 ${max} 时异常。`;
+      }
+      return `实际值${normal[op]}时正常；不满足该条件时异常。`;
+    }
+    case 3: {
+      const age = rule.maxAge ?? '（待填写）';
+      const unit = AGE_UNITS.find((item) => item.value === rule.maxAgeUnit)?.label ?? '分钟';
+      return `最新数据时间距当前不超过 ${age} ${unit}时正常；超过该时长、查不到记录或时间为空时异常。`;
+    }
+    case 4:
+      return '实际 key 集合与期望 key 集合完全一致时正常；存在缺失或多余 key 时异常。';
+    default:
+      return '';
   }
 }
 

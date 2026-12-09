@@ -12,7 +12,7 @@
 
 import { CheckOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { Alert, Button, Col, Divider, Input, Row, Select, Space, Typography } from 'antd';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { datasourceApi } from '../../api/datasource';
 import type {
   DatasourceKind,
@@ -153,7 +153,7 @@ export function SqlCheckBuilder({
   datasourceId,
   expectKind,
   timeFormat,
-  sampleLimit,
+  kindEditor,
   onApply,
 }: {
   datasources: DccDatasourceVo[];
@@ -161,7 +161,8 @@ export function SqlCheckBuilder({
   expectKind: ExpectKind;
   /** 判据里已选的时间单位；图形生成会按它选时间值的存储形式 */
   timeFormat?: TimeFormat;
-  sampleLimit: number;
+  /** 外层表单的返回形式控件，放在表和过滤条件之后，体现“先过滤、再判定” */
+  kindEditor?: ReactNode;
   onApply: (payload: { sql: string; timeFormat?: TimeFormat }) => void;
 }) {
   const datasource = datasources.find((item) => item.id === datasourceId);
@@ -332,7 +333,6 @@ export function SqlCheckBuilder({
   };
 
   const needValueColumn = expectKind === 2 || expectKind === 4;
-  const needTimeColumn = expectKind === 3;
   const columnOptions = columns.map((column) => ({
     value: column.name,
     label: column.dataType ? `${column.name} (${column.dataType})` : column.name,
@@ -343,7 +343,7 @@ export function SqlCheckBuilder({
       <Alert
         type="info"
         showIcon
-        message="选表、选字段、加条件，点下面的按钮生成 SQL；生成后仍可在上方文本框继续手改。"
+        message="先选表并设置过滤条件，再确认返回字段；生成的 SQL 只有点击「使用此 SQL」后才会填入，不会覆盖尚未应用的手写内容。"
       />
       {schemaError && (
         <Alert
@@ -354,101 +354,23 @@ export function SqlCheckBuilder({
         />
       )}
 
-      <Row gutter={12}>
-        <Col span={needValueColumn || needTimeColumn ? 14 : 24}>
-          <Typography.Text type="secondary">表</Typography.Text>
-          <Select
-            showSearch
-            loading={loading}
-            style={{ width: '100%', marginTop: 4 }}
-            placeholder={loading ? '读取表结构…' : '选择表'}
-            value={tableKeyValue || undefined}
-            optionFilterProp="label"
-            onChange={setTableKeyValue}
-            options={tables.map((table) => ({
-              value: tableKey(table),
-              label: `${tableKey(table)}（${table.columns.length} 列）`,
-            }))}
-            notFoundContent={loading ? '读取中' : '没有可选表'}
-          />
-        </Col>
-        {(needValueColumn || needTimeColumn) && (
-          <Col span={10}>
-            <Typography.Text type="secondary">{needTimeColumn ? '时间字段' : '取值字段'}</Typography.Text>
-            <Select
-              showSearch
-              style={{ width: '100%', marginTop: 4 }}
-              placeholder="选择字段"
-              value={needTimeColumn ? timeColumn || undefined : valueColumn || undefined}
-              optionFilterProp="label"
-              onChange={(value: string) => (needTimeColumn ? setTimeColumn(value) : setValueColumn(value))}
-              options={columnOptions}
-            />
-          </Col>
-        )}
-      </Row>
-
-      {expectKind === 2 && (
-        <Row gutter={12}>
-          <Col span={8}>
-            <Typography.Text type="secondary">取值方式</Typography.Text>
-            <Select style={{ width: '100%', marginTop: 4 }} value={agg} onChange={setAgg} options={AGG_OPTIONS} />
-          </Col>
-          {agg === 'first' && (
-            <>
-              <Col span={8}>
-                <Typography.Text type="secondary">排序字段（可留空）</Typography.Text>
-                <Select
-                  allowClear
-                  showSearch
-                  style={{ width: '100%', marginTop: 4 }}
-                  placeholder="不排序时第一行不确定"
-                  value={orderColumn || undefined}
-                  optionFilterProp="label"
-                  onChange={(value?: string) => setOrderColumn(value ?? '')}
-                  options={columnOptions}
-                />
-              </Col>
-              <Col span={8}>
-                <Typography.Text type="secondary">排序方向</Typography.Text>
-                <Select
-                  style={{ width: '100%', marginTop: 4 }}
-                  value={orderDirection}
-                  onChange={setOrderDirection}
-                  options={[
-                    { value: 'desc', label: '倒序（最新在前）' },
-                    { value: 'asc', label: '正序' },
-                  ]}
-                />
-              </Col>
-            </>
-          )}
-        </Row>
-      )}
-
-      {expectKind === 3 && (
-        <Row gutter={12}>
-          <Col span={12}>
-            <Typography.Text type="secondary">时间字段的存储形式</Typography.Text>
-            <Select
-              style={{ width: '100%', marginTop: 4 }}
-              value={timeStorage}
-              onChange={setTimeStorage}
-              options={TIME_STORAGE_OPTIONS}
-            />
-          </Col>
-          <Col span={12}>
-            <Typography.Text type="secondary">说明</Typography.Text>
-            <Typography.Text style={{ display: 'block', marginTop: 10 }} type="secondary">
-              {timeStorage === 'timestamp'
-                ? '生成 SQL 会把数据库时间转成毫秒 epoch'
-                : timeStorage === 'epochSec'
-                  ? '判据的时间单位也要切到「秒时间戳」'
-                  : '生成 SQL 直接取数字列的最大值'}
-            </Typography.Text>
-          </Col>
-        </Row>
-      )}
+      <div>
+        <Typography.Text strong>检查哪张表</Typography.Text>
+        <Select
+          showSearch
+          loading={loading}
+          style={{ width: '100%', marginTop: 6 }}
+          placeholder={loading ? '读取表结构…' : '选择表'}
+          value={tableKeyValue || undefined}
+          optionFilterProp="label"
+          onChange={setTableKeyValue}
+          options={tables.map((table) => ({
+            value: tableKey(table),
+            label: `${tableKey(table)}（${table.columns.length} 列）`,
+          }))}
+          notFoundContent={loading ? '读取中' : '没有可选表'}
+        />
+      </div>
 
       <Divider titlePlacement="start" plain style={{ margin: '4px 0' }}>
         过滤条件（AND）
@@ -518,7 +440,114 @@ export function SqlCheckBuilder({
       {conditionError && <Alert type="error" showIcon message={conditionError} />}
 
       <Divider titlePlacement="start" plain style={{ margin: '4px 0' }}>
-        生成结果
+        确定 SQL 返回形式与字段
+      </Divider>
+
+      {kindEditor}
+
+      {(expectKind === 0 || expectKind === 1) && (
+        <Typography.Text type="secondary">
+          {expectKind === 0
+            ? '返回异常明细行：每一行都会参与异常判定，不自动添加行数限制。'
+            : '自动生成 count(*) 并返回一行计数；计数是否正常在下一步设置。'}
+        </Typography.Text>
+      )}
+
+      {needValueColumn && (
+        <Row gutter={12}>
+          <Col span={12}>
+            <Typography.Text strong>{expectKind === 4 ? 'key 字段' : '取值字段'}</Typography.Text>
+            <Select
+              showSearch
+              style={{ width: '100%', marginTop: 6 }}
+              placeholder="选择字段"
+              value={valueColumn || undefined}
+              optionFilterProp="label"
+              onChange={setValueColumn}
+              options={columnOptions}
+            />
+          </Col>
+          {expectKind === 2 && (
+            <Col span={12}>
+              <Typography.Text strong>取值方式</Typography.Text>
+              <Select
+                style={{ width: '100%', marginTop: 6 }}
+                value={agg}
+                onChange={setAgg}
+                options={AGG_OPTIONS}
+              />
+            </Col>
+          )}
+        </Row>
+      )}
+
+      {expectKind === 2 && agg === 'first' && (
+        <Row gutter={12}>
+          <Col span={12}>
+            <Typography.Text type="secondary">排序字段（可留空）</Typography.Text>
+            <Select
+              allowClear
+              showSearch
+              style={{ width: '100%', marginTop: 4 }}
+              placeholder="不排序时第一行不确定"
+              value={orderColumn || undefined}
+              optionFilterProp="label"
+              onChange={(value?: string) => setOrderColumn(value ?? '')}
+              options={columnOptions}
+            />
+          </Col>
+          <Col span={12}>
+            <Typography.Text type="secondary">排序方向</Typography.Text>
+            <Select
+              style={{ width: '100%', marginTop: 4 }}
+              value={orderDirection}
+              onChange={setOrderDirection}
+              options={[
+                { value: 'desc', label: '倒序（最新在前）' },
+                { value: 'asc', label: '正序' },
+              ]}
+            />
+          </Col>
+        </Row>
+      )}
+
+      {expectKind === 3 && (
+        <Row gutter={12}>
+          <Col span={12}>
+            <Typography.Text strong>时间字段</Typography.Text>
+            <Select
+              showSearch
+              style={{ width: '100%', marginTop: 6 }}
+              placeholder="选择时间字段"
+              value={timeColumn || undefined}
+              optionFilterProp="label"
+              onChange={setTimeColumn}
+              options={columnOptions}
+            />
+          </Col>
+          <Col span={12}>
+            <Typography.Text strong>字段存储形式</Typography.Text>
+            <Select
+              style={{ width: '100%', marginTop: 6 }}
+              value={timeStorage}
+              onChange={setTimeStorage}
+              options={TIME_STORAGE_OPTIONS}
+            />
+          </Col>
+        </Row>
+      )}
+      {expectKind === 3 && (
+        <Typography.Text type="secondary">
+          {timeStorage === 'timestamp'
+            ? `生成 SQL 会取最新时间并转换为${timeFormat === 'epochSec' ? '秒' : '毫秒'}时间戳。`
+            : timeStorage === 'epochSec'
+              ? '直接取数字列最大值；下一步的时间单位需选择「秒时间戳」。'
+              : '直接取数字列最大值；下一步的时间单位需选择「毫秒时间戳」。'}
+        </Typography.Text>
+      )}
+
+      <Divider titlePlacement="start" plain style={{ margin: '4px 0' }}>
+        确认并使用 SQL
       </Divider>
       <Input.TextArea
         readOnly
@@ -534,14 +563,10 @@ export function SqlCheckBuilder({
           disabled={!sql || !!conditionError}
           onClick={() => onApply({ sql, timeFormat: timeFormatOfSql() })}
         >
-          生成并填入 SQL
+          使用此 SQL
         </Button>
         <Typography.Text type="secondary">
-          {expectKind === 0
-            ? `结果全量参与判定，只展示 ${Math.max(1, sampleLimit)} 行样本`
-            : expectKind === 3
-              ? '生成后请确认判据里的时间单位一致'
-              : '判据参数请在上面的规则区配置'}
+          {expectKind === 3 ? '使用后请确认下一步的时间单位与 SQL 一致。' : '使用后仍可切换到手写 SQL 继续修改。'}
         </Typography.Text>
       </Space>
     </Space>
