@@ -45,6 +45,7 @@ use crate::mo::dcc_check_state::{
 };
 use crate::mo::dcc_datasource::{Column as DsColumn, Entity as DsEntity};
 use crate::utils::alarm_utils::DccAlarmUtils;
+use alarm_api_client::get_alarm_api_client;
 use crate::utils::datasource_pool::pool_for;
 use crate::utils::expect_utils::{EvalOutcome, eval_rowset, eval_rule, rule_of_item};
 use crate::utils::sql_guard::ensure_read_only;
@@ -52,7 +53,8 @@ use crate::vo::{DccCheckTestVo, DccOverviewVo, DccScanConfigVo};
 
 #[svc(
     before_add = DccCheckItemSvc::before_add_hook,
-    before_modify = DccCheckItemSvc::before_modify_hook
+    before_modify = DccCheckItemSvc::before_modify_hook,
+    after_write = DccCheckItemSvc::after_write_hook
 )]
 pub struct DccCheckItemSvc;
 
@@ -68,6 +70,12 @@ impl DccCheckItemSvc {
         mut add_dto: DccCheckItemAddDto,
         db: &C,
     ) -> Result<DccCheckItemAddDto, SvcError> {
+        // 报警事件码与检查项主键绑定：运营改编码不会影响已登记的报警策略。
+        // 这里先定主键，DAO 看到已有 id 就不会再生成第二个。
+        let id = add_dto.id.map(|value| value.0).unwrap_or(idworker::next_id()?);
+        add_dto.id = Some(U64::from(id));
+        add_dto.event_code = Some(format!("dcc.check.{id}"));
+
         // 分组 ID 传 0 是「未分组」的显式写法；新分组 ID 是雪花号，永远不会是 0
         if let Some(group) = add_dto.group_id.flatten() {
             if group.0 == 0 {
@@ -109,6 +117,10 @@ impl DccCheckItemSvc {
         mut modify_dto: DccCheckItemModifyDto,
         db: &C,
     ) -> Result<DccCheckItemModifyDto, SvcError> {
+        // 事件码是报警策略的定位键，改它会留下一条没人再上报的旧策略。
+        if modify_dto.event_code.is_some() {
+            return Err(invalid("报警事件码不可修改"));
+        }
         // `group_id` 在 ModifyDto 上是 Option<Option<U64>>：外层=是否提交，
         // 内层=具体值。JSON 里的 null 会被当成「没提交」，所以界面清空分组时
         // 传 0；这里把它改写成 Some(None)，让 ActiveModel 明确写 NULL。
@@ -202,6 +214,23 @@ impl DccCheckItemSvc {
             }
         }
         Ok(modify_dto)
+    }
+
+    /// # 写后同步报警策略
+    ///
+    /// 每条检查项有自己的事件码，策略必须随检查项一起存在。这里放在事务提交
+    /// 之后：策略登记走 HTTP，不能让网络抖动回滚已经落库的检查项。失败只记
+    /// 日志，下一次写或进程启动时会再幂等补一次（已存在就跳过）。
+    async fn after_write_hook() {
+        let Ok(config) = get_app_config() else {
+            return;
+        };
+        if get_alarm_api_client().is_err() {
+            return;
+        }
+        if let Err(error) = DccAlarmUtils::setup(&config.dcc.alarm).await {
+            warn!("检查项写后同步报警策略失败: {error:#}");
+        }
     }
 
     // ========================================================================

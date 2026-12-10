@@ -1398,6 +1398,19 @@ ColnFKNameUse=No</a:ModelOptionsText>
 <o:EntityAttribute Ref="o120"/>
 </c:Identifier.Attributes>
 </o:Identifier>
+<o:Identifier Id="o2113">
+<a:ObjectID>ACD61904-30F4-4919-95C8-A7CEA880ABDB</a:ObjectID>
+<a:Name>报警事件码</a:Name>
+<a:Code>event_code</a:Code>
+<a:CreationDate>1796894443</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1796894443</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:GlobalObjectID/>
+<c:Identifier.Attributes>
+<o:EntityAttribute Ref="o2112"/>
+</c:Identifier.Attributes>
+</o:Identifier>
 </c:Identifiers>
 <c:PrimaryIdentifier>
 <o:Identifier Ref="o117"/>
@@ -1426,6 +1439,21 @@ ColnFKNameUse=No</a:ModelOptionsText>
 <a:ModificationDate>1795918430</a:ModificationDate>
 <a:Modifier>张柏子</a:Modifier>
 <a:Comment>检查项编码，报警指纹取它，全局唯一
+@len 1..=50</a:Comment>
+<a:DataType>VA50</a:DataType>
+<a:Length>50</a:Length>
+<a:LogicalAttribute.Mandatory>1</a:LogicalAttribute.Mandatory>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
+<o:EntityAttribute Id="o2112">
+<a:ObjectID>07C7A668-665E-4FCF-8FFC-7C8E2A8F422C</a:ObjectID>
+<a:Name>报警事件码</a:Name>
+<a:Code>event_code</a:Code>
+<a:CreationDate>1796894443</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1796894443</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>检查项独立的报警事件码，报警策略按它逐项配置；通知路由另由 alarm 策略的 msg_event_code 指定
 @len 1..=50</a:Comment>
 <a:DataType>VA50</a:DataType>
 <a:Length>50</a:Length>

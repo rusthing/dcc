@@ -82,6 +82,7 @@ comment on column dcc_check_group.tree_code is
 create table dcc_check_item (
    id                   INT8                 not null,
    code                 VARCHAR(50)          not null,
+   event_code           VARCHAR(50)          not null,
    name                 VARCHAR(100)         not null,
    group_id             INT8,
    datasource_id        INT8                 not null,
@@ -104,6 +105,9 @@ create table dcc_check_item (
 
 comment on table dcc_check_item is
 '检查项：一条只读 SQL + 一种判据 + 一个周期';
+
+comment on column dcc_check_item.event_code is
+'检查项独立的报警事件码，报警策略按它逐项配置；通知路由另由 alarm 策略的 msg_event_code 指定';
 
 comment on column dcc_check_item.group_id is
 '所属分组ID（dcc_check_group.id），空表示未分组；分组是独立树形实体';

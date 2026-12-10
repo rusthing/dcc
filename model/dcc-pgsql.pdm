@@ -4207,6 +4207,23 @@ PhysOpts=</a:ModelOptionsText>
 <a:Column.Mandatory>1</a:Column.Mandatory>
 <a:GlobalObjectID/>
 </o:Column>
+<o:Column Id="o3117">
+<a:ObjectID>07C7A668-665E-4FCF-8FFC-7C8E2A8F422C</a:ObjectID>
+<a:Name>报警事件码</a:Name>
+<a:Code>event_code</a:Code>
+<a:CreationDate>1796894443</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1796894443</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>检查项独立的报警事件码，报警策略按它逐项配置；通知路由另由 alarm 策略的 msg_event_code 指定
+@len 1..=50</a:Comment>
+<a:History>ORG {07C7A668-665E-4FCF-8FFC-7C8E2A8F422C}
+DAT 1796894443</a:History>
+<a:DataType>VARCHAR(50)</a:DataType>
+<a:Length>50</a:Length>
+<a:Column.Mandatory>1</a:Column.Mandatory>
+<a:GlobalObjectID/>
+</o:Column>
 <o:Column Id="o123">
 <a:ObjectID>B1667FC0-C865-4D82-A6F8-15AB424D7618</a:ObjectID>
 <a:Name>名称</a:Name>
@@ -4470,6 +4487,19 @@ PhysOpts=</a:ModelOptionsText>
 <o:Column Ref="o122"/>
 </c:Key.Columns>
 </o:Key>
+<o:Key Id="o3118">
+<a:ObjectID>ACD61904-30F4-4919-95C8-A7CEA880ABDB</a:ObjectID>
+<a:Name>报警事件码</a:Name>
+<a:Code>event_code</a:Code>
+<a:CreationDate>1796894443</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1796894443</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:GlobalObjectID/>
+<c:Key.Columns>
+<o:Column Ref="o3117"/>
+</c:Key.Columns>
+</o:Key>
 </c:Keys>
 <c:Indexes>
 <o:Index Id="o142">
@@ -4528,6 +4558,36 @@ PhysOpts=</a:ModelOptionsText>
 </c:Column>
 <c:Elements>
 <o:Column Ref="o122"/>
+</c:Elements>
+</o:IndexColumn>
+</c:IndexColumns>
+</o:Index>
+<o:Index Id="o3119">
+<a:ObjectID>1A6DD564-C275-4AE1-9A18-39B37CF6CD9D</a:ObjectID>
+<a:Name>AK_DCC_CHECK_ITEM_EVENT_CODE</a:Name>
+<a:Code>AK_DCC_CHECK_ITEM_EVENT_CODE</a:Code>
+<a:CreationDate>1796894443</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1796894443</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:GlobalObjectID/>
+<a:Unique>1</a:Unique>
+<c:LinkedObject>
+<o:Key Ref="o3118"/>
+</c:LinkedObject>
+<c:IndexColumns>
+<o:IndexColumn Id="o3120">
+<a:ObjectID>A2C13328-928F-4F7C-BEA7-8F66F8E90733</a:ObjectID>
+<a:CreationDate>1796894443</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1796894443</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:GlobalObjectID/>
+<c:Column>
+<o:Column Ref="o3117"/>
+</c:Column>
+<c:Elements>
+<o:Column Ref="o3117"/>
 </c:Elements>
 </o:IndexColumn>
 </c:IndexColumns>

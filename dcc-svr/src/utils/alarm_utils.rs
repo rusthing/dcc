@@ -3,13 +3,14 @@
 //! 检查中心不自己发通知：报警中心（alarm-svr）负责合并、级别、模板渲染，消息
 //! 中心负责投递。这里只做两件事：
 //!
-//! 1. **启动登记**：事件来源 + 一条策略（数据不符合预期与执行失败共用），只补
-//!    不改（模板与窗口是运营数据）。四档严重程度不是四个事件，而是同一事件按
-//!    级别路由——策略的级别与队列都留空，改由级别规则把每个级别接到对应队列，
-//!    触发时再按检查项严重程度把级别带上去；
+//! 1. **启动/写后登记**：事件来源 + **每条检查项一条事件策略**，只补不改
+//!    （模板、防抖与恢复粘性窗口都是运营在报警中心维护的数据）。策略的级别与
+//!    队列都留空，改由级别规则把每个级别接到对应队列，触发时再按检查项严重
+//!    程度把级别带上去；通知路由统一写 `msg_event_code = dcc.check.breach`，
+//!    消息中心不必逐项建消息；
 //! 2. **每轮上报**：异常持续期间，每轮用最新的扫描时刻重报一次——合并窗口内
-//!    合并成一条报警，这是「续命」；数据恢复后不再上报，窗口到期由报警中心的
-//!    恢复任务自动销警。**恢复没有独立接口，也不需要**。
+//!    合并成一条报警，这是「续命」；数据恢复后不再上报，合并窗口与粘性窗口
+//!    都到期才由报警中心自动销警。**恢复没有独立接口，也不需要**。
 //!
 //! 为什么不主动调「恢复」：报警中心的 `alarm/alert/*` 动作是给人用的（确认/
 //! 忽略/处理），机器侧只有「上报事件」这一个入口；靠窗口到期销警是这套架构
@@ -17,7 +18,7 @@
 
 use crate::config::DccAlarmConfig;
 use crate::dic::{CheckSeverity, CheckStatus};
-use crate::mo::dcc_check_item::Model as ItemModel;
+use crate::mo::dcc_check_item::{Entity as ItemEntity, Model as ItemModel};
 use crate::utils::expect_utils::describe_expectation;
 use alarm_api::dto::{
     AlarmAlertLevelQueryDto, AlarmEventPolicyAddDto, AlarmEventPolicyAddWithRulesDto,
@@ -30,16 +31,17 @@ use alarm_api_client::{
 };
 use robotech::api::{RO_CODE_WARNING_DUPLICATE_KEY, U64};
 use robotech::cst::user_id_cst::SYS_OPERATOR_USER_ID;
+use robotech::db::get_db_conn;
+use sea_orm::EntityTrait;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use tracing::{info, warn};
 use wheel_rs::time_utils::now_ms;
 
-/// 数据检查异常的事件编码
+/// 数据检查异常在**消息中心**的路由事件编码
 ///
-/// 只有这一个：数据不符合预期与检查项执行失败共用同一事件，严重程度不拼进
-/// 事件编码，改由上报时 `alert_level_id` 带上，队列由该策略下的级别规则逐级
-/// 路由。
+/// 报警侧逐检查项一个事件码（`dcc_check_item.event_code`），便于按项配置防抖与
+/// 恢复粘性；消息目标仍统一挂在这一条消息上，由策略的 `msg_event_code` 指过来。
 pub const BREACH_EVENT_CODE: &str = "dcc.check.breach";
 
 /// 严重程度 → 报警级别 ID
@@ -62,9 +64,9 @@ impl DccAlarmUtils {
 
         let event_source_id = register_event_source(&client.event_source, config).await?;
 
-        // 数据不符合预期：一条事件策略 + 四条级别规则。四档严重程度共用同一套
-        // 模板、同一个合并窗口，区别只在级别（进而决定队列），没有必要拆成四个
-        // 事件编码——那样运营要在报警中心维护四份一模一样的配置。
+        // 四档严重程度共用一套模板与级别规则，区别只在级别（进而决定队列），
+        // 不需要拆成四个事件编码；但每条检查项各自一个事件码，运营才能按项
+        // 配置「持续多久才报警」和「恢复粘性窗口」。
         let mut level_ids = HashMap::with_capacity(CheckSeverity::ALL.len());
         let mut level_rules = Vec::with_capacity(CheckSeverity::ALL.len());
         let mut level_group_id = None;
@@ -99,31 +101,36 @@ impl DccAlarmUtils {
         let level_group_id =
             level_group_id.ok_or_else(|| anyhow::anyhow!("四档严重程度一个级别都没解析出来"))?;
 
-        register_event_policy_with_rules(
-            &client.event_policy,
-            PolicySpec {
-                event_code: BREACH_EVENT_CODE.to_string(),
-                name: "数据检查异常".to_string(),
-                title_template: "数据检查异常：{{checkName}}".to_string(),
-                content_template: BREACH_CONTENT_TEMPLATE.to_string(),
-                remark: Some(
-                    "数据检查中心：异常与执行失败共用一条事件，按检查项严重程度分四档级别，队列按级别规则路由"
-                        .to_string(),
-                ),
-            },
-            config,
-            event_source_id,
-            level_group_id,
-            level_rules,
-        )
-        .await?;
+        let db = get_db_conn()?;
+        let items = ItemEntity::find().all(db.as_ref()).await?;
+        for item in &items {
+            register_event_policy_with_rules(
+                &client.event_policy,
+                PolicySpec {
+                    event_code: item.event_code.clone(),
+                    name: item.event_code.clone(),
+                    title_template: "数据检查异常：{{checkName}}".to_string(),
+                    content_template: BREACH_CONTENT_TEMPLATE.to_string(),
+                    remark: Some(format!(
+                        "数据检查项 {}：异常与执行失败共用本事件，按严重程度分四档级别，队列按级别规则路由",
+                        item.code
+                    )),
+                },
+                config,
+                event_source_id,
+                level_group_id,
+                level_rules.clone(),
+            )
+            .await?;
+        }
 
         // 存起来给 send 用；重复 setup（测试里重入）时保留第一次的结果即可
         let _ = LEVEL_IDS.set(level_ids);
 
         info!(
-            "数据检查的报警事件已登记: source={}, 1 条事件（4 档级别规则，异常与执行失败共用）",
-            config.event_source_code
+            "数据检查的报警事件已登记: source={}, {} 条逐项事件（每项 4 档级别规则）",
+            config.event_source_code,
+            items.len()
         );
         Ok(())
     }
@@ -171,7 +178,8 @@ impl DccAlarmUtils {
             );
             return Ok(());
         };
-        let event_code = BREACH_EVENT_CODE.to_string();
+        // 逐检查项的事件码：报警策略按它配置防抖与粘性窗口。
+        let event_code = item.event_code.clone();
         let now = now_ms();
         let silenced = item
             .silence_until_ms
@@ -399,6 +407,11 @@ async fn register_event_policy_with_rules(
         merge_window_ms: Some(Some(U64(config.merge_window_ms))),
         debounce_count: Some(Some(U64(0))),
         debounce_window_ms: Some(None),
+        // 时间防抖与恢复粘性窗口留给运营在报警中心按项配置，登记时不写死。
+        debounce_ms: Some(None),
+        hold_ms: Some(None),
+        // 报警事件码逐项不同，但消息目标统一挂在 dcc.check.breach 上。
+        msg_event_code: Some(Some(BREACH_EVENT_CODE.to_string())),
         // 恢复靠窗口到期，必须开启自动恢复
         auto_recover: Some(true),
         remark: Some(spec.remark.clone()),

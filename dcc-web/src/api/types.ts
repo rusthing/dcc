@@ -105,6 +105,8 @@ export interface DccDatasourceSchemaVo {
 export interface DccCheckItemVo extends AuditFields {
   id: Id;
   code: string;
+  /** 报警事件码：每条检查项独立，报警策略按它配置防抖与粘性窗口 */
+  eventCode: string;
   name: string;
   /** 所属分组ID；空表示未分组 */
   groupId?: Id | null;
@@ -215,6 +217,8 @@ export type DccDatasourceModifyInput = Partial<DccDatasourceInput> & { id: Id };
 /** 检查项新增 / 修改 */
 export interface DccCheckItemInput {
   code: string;
+  /** 新增不用传：服务端按检查项主键生成，编辑时锁定 */
+  eventCode?: string;
   name: string;
   /** 所属分组ID；空表示未分组 */
   groupId?: Id | null;

@@ -17,6 +17,9 @@ pub struct Model {
     /// 编码（唯一，报警指纹 `checkCode` 取它）
     #[sea_orm(unique)]
     pub code: String,
+    /// 报警事件码（每条检查项独立，报警策略按它逐项配置）
+    #[sea_orm(unique)]
+    pub event_code: String,
     /// 名称
     pub name: String,
     /// 所属分组ID（空表示未分组）

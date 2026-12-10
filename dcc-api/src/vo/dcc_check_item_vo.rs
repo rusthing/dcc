@@ -8,6 +8,8 @@ pub struct DccCheckItemVo {
     pub id: u64,
     /// 编码
     pub code: String,
+    /// 报警事件码
+    pub event_code: String,
     /// 名称
     pub name: String,
     /// 所属分组ID（空表示未分组）

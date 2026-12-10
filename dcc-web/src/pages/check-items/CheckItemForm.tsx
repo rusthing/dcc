@@ -392,6 +392,21 @@ export function CheckItemFormModal({
               </Form.Item>
             </Col>
           </Row>
+          {editing && (
+            <div style={{ marginBottom: 16 }}>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                报警事件码
+              </Typography.Text>
+              <div>
+                <Typography.Text className="dcc-mono" copyable={{ text: editing.eventCode }}>
+                  {editing.eventCode}
+                </Typography.Text>
+              </div>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                报警策略按这个码逐项配置「持续多久才报警」与「恢复粘性窗口」；保存后自动生成，不能修改。
+              </Typography.Text>
+            </div>
+          )}
           <Row gutter={12}>
             <Col span={12}>
               <Form.Item

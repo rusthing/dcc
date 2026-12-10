@@ -15,10 +15,11 @@ import type {
 } from '../api/types';
 
 /**
- * 数据检查报警的唯一事件码。
+ * 数据检查报警的**消息模板编码**（不是逐项报警事件码）。
  *
- * 四档严重程度与执行失败共用这一条，级别由 `alertLevelId` 带上，队列由报警中心
- * 的级别规则决定。改这里必须同步：dcc-svr 的 `BREACH_EVENT_CODE`、msg 的
+ * 报警侧每条检查项有自己的事件码（`dcc_check_item.event_code`），告警事件码照常
+ * 下发；报警策略把 `template_code` 指到这一条消息配置，四档严重程度按级别规则
+ * 路由。改这里必须同步：dcc-svr 的 `BREACH_EVENT_CODE`、msg 的
  * `dcc.check.breach` 消息初始化数据；构建脚本会做三方一致性检查。
  */
 export const DCC_BREACH_EVENT_CODE = 'dcc.check.breach';

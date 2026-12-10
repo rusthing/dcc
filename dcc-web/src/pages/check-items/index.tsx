@@ -494,6 +494,17 @@ export default function CheckItemPage() {
                   <Typography.Text type="secondary" className="dcc-mono" copyable={{ text: record.code }} style={{ fontSize: 12 }}>
                     {record.code}
                   </Typography.Text>
+                  <Tooltip title="报警事件码：报警中心按它逐项配置防抖与恢复粘性窗口">
+                    <Typography.Text
+                      type="secondary"
+                      className="dcc-mono"
+                      copyable={{ text: record.eventCode }}
+                      ellipsis={{ tooltip: record.eventCode }}
+                      style={{ fontSize: 11, maxWidth: 150 }}
+                    >
+                      {record.eventCode}
+                    </Typography.Text>
+                  </Tooltip>
                 </Space>
               ),
             },

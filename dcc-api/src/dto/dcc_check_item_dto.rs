@@ -10,6 +10,9 @@ pub struct DccCheckItemDto {
     /// 编码（唯一，报警指纹用它）
     /// @len 1..=50
     pub code: String,
+    /// 报警事件码（服务端按检查项主键生成，编辑时锁定）
+    /// @len 1..=50
+    pub event_code: String,
     /// 名称
     /// @len 1..=100
     pub name: String,
