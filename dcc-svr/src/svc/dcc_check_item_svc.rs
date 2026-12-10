@@ -13,7 +13,6 @@
 //! 每个检查项只存一行状态，`next_check_ms` 同时是执行租约——jobx 消费组保证同一
 //! 时刻只有一个副本在扫，崩溃则下一轮照常执行。
 
-use anyhow::anyhow;
 use idworker::next_id;
 use robotech::cst::user_id_cst::SYS_OPERATOR_USER_ID;
 use robotech::dao::DaoError;
@@ -23,7 +22,6 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
-use sqlx::{Acquire, Executor};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,7 +44,7 @@ use crate::mo::dcc_check_state::{
 use crate::mo::dcc_datasource::{Column as DsColumn, Entity as DsEntity};
 use crate::utils::alarm_utils::DccAlarmUtils;
 use alarm_api_client::get_alarm_api_client;
-use crate::utils::datasource_pool::pool_for;
+use crate::utils::datasource_pool::{DatasourcePool, DsRow, pool_for};
 use crate::utils::expect_utils::{EvalOutcome, eval_rowset, eval_rule, rule_of_item};
 use crate::utils::sql_guard::ensure_read_only;
 use crate::vo::{DccCheckTestVo, DccOverviewVo, DccScanConfigVo};
@@ -1100,7 +1098,7 @@ fn invalid(msg: impl Into<String>) -> SvcError {
 /// 扫描、已保存项试跑、草稿试跑共用这一份逻辑：`rowset-match` 先跑对比 SQL，
 /// 其余判据对结果行求值。这样试跑结果与定时扫描不会出现口径差异。
 async fn evaluate_with_pool(
-    pool: &sqlx::AnyPool,
+    pool: &DatasourcePool,
     sql: &str,
     rule: &ExpectRule,
     timeout_ms: i64,
@@ -1193,61 +1191,13 @@ async fn ensure_datasource<C: ConnectionTrait>(id: u64, db: &C) -> Result<(), Sv
 /// 字符串，不能直接塞进 `timeout`（需要 `'static`）；用 `spawn` + 拥有所有权的
 /// `String` 解决，同时保证超时的那一刻连接真的被掐断，而不是在后台慢慢跑。
 async fn run_sql(
-    pool: &sqlx::AnyPool,
+    pool: &DatasourcePool,
     sql: &str,
     timeout_ms: i64,
-) -> anyhow::Result<Vec<sqlx::any::AnyRow>> {
-    let timeout = Duration::from_millis(u64::try_from(timeout_ms).unwrap_or(100).max(100));
-    let sql = sql.to_string();
-    let pool = pool.clone();
-    // 方言差异只在「怎么把事务切成只读」这一步，查询本身仍然共用 Any API。
-    let scheme = pool.connect_options().database_url.scheme().to_string();
-    let mut handle = tokio::spawn(async move {
-        let mut conn = pool.acquire().await?;
-        match scheme.as_str() {
-            "postgres" | "postgresql" => {
-                let mut tx = conn.begin().await?;
-                tx.execute("SET TRANSACTION READ ONLY").await?;
-                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-                    .fetch_all(&mut *tx)
-                    .await?;
-                tx.commit().await?;
-                Ok(rows)
-            }
-            // MySQL 的 SET TRANSACTION 只作用于下一条事务，必须在 begin 之前下
-            "mysql" | "mariadb" => {
-                conn.execute("SET TRANSACTION READ ONLY").await?;
-                let mut tx = conn.begin().await?;
-                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-                    .fetch_all(&mut *tx)
-                    .await?;
-                tx.commit().await?;
-                Ok(rows)
-            }
-            // SQLite 没有事务级 READ ONLY；连接串在池层已被改成 mode=ro，这里
-            // 再用 query_only 加一层，事务回滚时也会一并撤销。
-            "sqlite" => {
-                let mut tx = conn.begin().await?;
-                tx.execute("PRAGMA query_only = ON").await?;
-                let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-                    .fetch_all(&mut *tx)
-                    .await?;
-                tx.execute("PRAGMA query_only = OFF").await?;
-                tx.commit().await?;
-                Ok(rows)
-            }
-            other => anyhow::bail!("不支持的数据源协议 `{other}`"),
-        }
-    });
-    match tokio::time::timeout(timeout, &mut handle).await {
-        Ok(Ok(Ok(rows))) => Ok(rows),
-        Ok(Ok(Err(e))) => Err(anyhow!("SQL 执行失败: {e}")),
-        Ok(Err(e)) => Err(anyhow!("SQL 执行任务异常: {e}")),
-        Err(_) => {
-            handle.abort();
-            Err(anyhow!("SQL 执行超时（>{timeout_ms}ms）"))
-        }
-    }
+) -> anyhow::Result<Vec<DsRow>> {
+    // 超时、只读事务与方言差异统一在连接池层处理；MySQL/Doris 的建连兼容性
+    // 也封在那里，上层只关心「拿到统一的结果行」。
+    pool.fetch_readonly_rows(sql, timeout_ms).await
 }
 
 fn error_outcome(message: String) -> EvalOutcome {

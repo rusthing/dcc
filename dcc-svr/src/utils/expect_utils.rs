@@ -18,8 +18,8 @@
 
 use crate::dic::{CheckStatus, ExpectKind, ExpectRule, TimeFormat};
 use crate::mo::dcc_check_item::Model as ItemModel;
+use crate::utils::datasource_pool::DsRow;
 use serde_json::json;
-use sqlx::{Column, Row};
 use std::collections::HashSet;
 
 /// 一次判据求值的结果
@@ -58,7 +58,7 @@ pub fn rule_of_item(item: &ItemModel) -> anyhow::Result<ExpectRule> {
 /// 扫描与试跑共用这一份判定逻辑，避免「试跑正常、定时扫描却判错」的漂移。
 pub fn eval_rule(
     rule: &ExpectRule,
-    rows: &[sqlx::any::AnyRow],
+    rows: &[DsRow],
     now_ms: u64,
     sample_limit: usize,
 ) -> anyhow::Result<EvalOutcome> {
@@ -173,8 +173,8 @@ pub fn eval_rule(
 /// 两条 SQL 各返回一列 key，按集合比较：缺失、多余都算不符合预期，差集进样本。
 /// 不用顺序比较——主键集合的语义是「谁在谁不在」，`ORDER BY` 不是判据的一部分。
 pub fn eval_rowset(
-    actual_rows: &[sqlx::any::AnyRow],
-    expect_rows: &[sqlx::any::AnyRow],
+    actual_rows: &[DsRow],
+    expect_rows: &[DsRow],
     sample_limit: usize,
 ) -> anyhow::Result<EvalOutcome> {
     let actual = collect_keys(actual_rows)?;
@@ -233,11 +233,11 @@ fn freshness_no_data(max_age_ms: i64, time_format: TimeFormat, row_count: i64) -
     }
 }
 
-fn first_text(rows: &[sqlx::any::AnyRow], what: &str) -> anyhow::Result<String> {
+fn first_text(rows: &[DsRow], what: &str) -> anyhow::Result<String> {
     first_text_optional(rows, what)?.ok_or_else(|| anyhow::anyhow!("{what}判据的第一列为空"))
 }
 
-fn first_text_optional(rows: &[sqlx::any::AnyRow], what: &str) -> anyhow::Result<Option<String>> {
+fn first_text_optional(rows: &[DsRow], what: &str) -> anyhow::Result<Option<String>> {
     if rows.len() != 1 {
         return Err(anyhow::anyhow!(
             "{what}判据要求 SQL 返回一行一列，实际返回 {} 行",
@@ -245,43 +245,31 @@ fn first_text_optional(rows: &[sqlx::any::AnyRow], what: &str) -> anyhow::Result
         ));
     }
     let row = &rows[0];
-    if row.columns().len() != 1 {
+    if row.column_count() != 1 {
         return Err(anyhow::anyhow!(
             "{what}判据要求 SQL 返回一行一列，实际返回 {} 列",
-            row.columns().len()
+            row.column_count()
         ));
     }
     cell_text(row, 0, what)
 }
 
-/// 把结果列读成文本：先按文本，再按整数 / 浮点 / 布尔。
-///
-/// `sqlx::Any` 不做跨库类型推断，直接 `select max(id)` 在 SQLite 上是 BIGINT，
-/// 只尝试 `String` 会报「类型不匹配」。这里对常见标量类型逐个尝试，省掉用户
-/// 为每个数值都手写 `::text` 的负担；金额等高精度值仍建议显式转文本。
-fn cell_text(row: &sqlx::any::AnyRow, idx: usize, what: &str) -> anyhow::Result<Option<String>> {
-    if let Ok(value) = row.try_get::<Option<String>, _>(idx) {
-        return Ok(value);
+/// 把结果列读成文本：建池时已按「文本 → 整数 → 浮点 → 布尔」归一化，这里
+/// 只负责转成字符串；NULL/复杂类型返回错误，避免悄悄判成正常。
+fn cell_text(row: &DsRow, idx: usize, what: &str) -> anyhow::Result<Option<String>> {
+    if row.is_unsupported(idx) {
+        return Err(anyhow::anyhow!(
+            "{what}判据的第一列无法按文本或数值读取；复杂类型请显式转换（PG ::text / MySQL CAST）"
+        ));
     }
-    if let Ok(value) = row.try_get::<Option<i64>, _>(idx) {
-        return Ok(value.map(|value| value.to_string()));
-    }
-    if let Ok(value) = row.try_get::<Option<f64>, _>(idx) {
-        return Ok(value.map(|value| value.to_string()));
-    }
-    if let Ok(value) = row.try_get::<Option<bool>, _>(idx) {
-        return Ok(value.map(|value| value.to_string()));
-    }
-    Err(anyhow::anyhow!(
-        "{what}判据的第一列无法按文本或数值读取；复杂类型请显式转换（PG ::text / MySQL CAST）"
-    ))
+    Ok(row.cell_text(idx))
 }
 
-fn first_i64(rows: &[sqlx::any::AnyRow], what: &str) -> anyhow::Result<i64> {
+fn first_i64(rows: &[DsRow], what: &str) -> anyhow::Result<i64> {
     first_i64_optional(rows, what)?.ok_or_else(|| anyhow::anyhow!("{what}判据的第一列为空"))
 }
 
-fn first_i64_optional(rows: &[sqlx::any::AnyRow], what: &str) -> anyhow::Result<Option<i64>> {
+fn first_i64_optional(rows: &[DsRow], what: &str) -> anyhow::Result<Option<i64>> {
     match first_text_optional(rows, what)? {
         None => Ok(None),
         Some(raw) => raw
@@ -301,13 +289,13 @@ fn normalize_epoch_ms(value: i64, format: TimeFormat) -> anyhow::Result<i64> {
     }
 }
 
-fn collect_keys(rows: &[sqlx::any::AnyRow]) -> anyhow::Result<Vec<String>> {
+fn collect_keys(rows: &[DsRow]) -> anyhow::Result<Vec<String>> {
     let mut keys = Vec::with_capacity(rows.len());
     for row in rows {
-        if row.columns().len() != 1 {
+        if row.column_count() != 1 {
             return Err(anyhow::anyhow!(
                 "结果集一致判据要求每条 SQL 只返回一列 key，实际返回 {} 列",
-                row.columns().len()
+                row.column_count()
             ));
         }
         let key = cell_text(row, 0, "结果集一致")?;
@@ -323,7 +311,7 @@ fn collect_keys(rows: &[sqlx::any::AnyRow]) -> anyhow::Result<Vec<String>> {
 /// `sqlx::Any` 不会把整数列自动转成文本；如果只尝试 `String`，`select *` 的
 /// 样本会全变成 null，运营看不出哪条数据异常。这里按常见标量类型逐个尝试，
 /// 仅当所有类型都解不开时才记 null。
-fn sample(rows: &[sqlx::any::AnyRow], limit: usize) -> Option<String> {
+fn sample(rows: &[DsRow], limit: usize) -> Option<String> {
     if rows.is_empty() {
         return None;
     }
@@ -332,31 +320,13 @@ fn sample(rows: &[sqlx::any::AnyRow], limit: usize) -> Option<String> {
         .take(limit)
         .map(|row| {
             let mut map = serde_json::Map::new();
-            for (idx, column) in row.columns().iter().enumerate() {
-                map.insert(column.name().to_string(), cell_value(row, idx));
+            for (idx, column) in row.columns.iter().enumerate() {
+                map.insert(column.clone(), row.cell_value(idx));
             }
             serde_json::Value::Object(map)
         })
         .collect();
     Some(serde_json::Value::Array(rows).to_string())
-}
-
-fn cell_value(row: &sqlx::any::AnyRow, idx: usize) -> serde_json::Value {
-    if let Ok(Some(value)) = row.try_get::<Option<String>, _>(idx) {
-        return serde_json::Value::String(value);
-    }
-    if let Ok(Some(value)) = row.try_get::<Option<i64>, _>(idx) {
-        return serde_json::Value::Number(value.into());
-    }
-    if let Ok(Some(value)) = row.try_get::<Option<f64>, _>(idx)
-        && let Some(number) = serde_json::Number::from_f64(value)
-    {
-        return serde_json::Value::Number(number);
-    }
-    if let Ok(Some(value)) = row.try_get::<Option<bool>, _>(idx) {
-        return serde_json::Value::Bool(value);
-    }
-    serde_json::Value::Null
 }
 
 /// 期望值的可读摘要（进报警 labels 的 `expected`）
@@ -380,11 +350,14 @@ mod tests {
             .expect("sqlite 内存库")
     }
 
-    async fn rows(pool: &sqlx::AnyPool, sql: &str) -> Vec<sqlx::any::AnyRow> {
+    async fn rows(pool: &sqlx::AnyPool, sql: &str) -> Vec<DsRow> {
         sqlx::query(sqlx::AssertSqlSafe(sql.to_string()))
             .fetch_all(pool)
             .await
             .unwrap_or_else(|e| panic!("执行 `{sql}` 失败: {e}"))
+            .into_iter()
+            .map(DsRow::from)
+            .collect()
     }
 
     /// 回归：`exists-none` 的 SQL 可以只返回整数列（例如 `select 1`）。

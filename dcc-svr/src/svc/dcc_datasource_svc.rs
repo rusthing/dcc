@@ -12,7 +12,6 @@ use anyhow::anyhow;
 use robotech::dao::DaoError;
 use robotech::db::get_db_conn;
 use robotech::macros::svc;
-use sqlx::Row;
 use tracing::info;
 
 use crate::dic::DatasourceKind;
@@ -167,12 +166,9 @@ impl DccDatasourceSvc {
             .await
             .map_err(|e| SvcError::Runtime(anyhow!("数据源<{}>连接失败: {e}", ds.name)))?;
 
-        sqlx::query("select 1")
-            .fetch_one(&pool)
-            .await
-            .map_err(|e| {
-                SvcError::Runtime(anyhow!("数据源<{}>执行 select 1 失败: {e}", ds.name))
-            })?;
+        pool.fetch_one("select 1").await.map_err(|e| {
+            SvcError::Runtime(anyhow!("数据源<{}>执行 select 1 失败: {e}", ds.name))
+        })?;
 
         info!("数据源<{}>连接测试通过", ds.name);
         Ok(Ro::success(format!("数据源<{}>连接正常", ds.name)).extra(Some("OK".to_string())))
@@ -205,20 +201,19 @@ impl DccDatasourceSvc {
 
         match kind {
             DatasourceKind::Postgres => {
-                let rows = sqlx::query(
+                let rows = pool.fetch_all(
                     "select table_schema::text, table_name::text, column_name::text, data_type::text \
                      from information_schema.columns \
                      where table_schema not in ('pg_catalog', 'information_schema') \
                      order by table_schema, table_name, ordinal_position",
                 )
-                .fetch_all(&pool)
                 .await
                 .map_err(|e| SvcError::Runtime(anyhow!("数据源<{}>读取表结构失败: {e}", ds.name)))?;
                 for row in rows {
-                    let schema: String = row.try_get("table_schema").unwrap_or_default();
-                    let table: String = row.try_get("table_name").unwrap_or_default();
-                    let column: String = row.try_get("column_name").unwrap_or_default();
-                    let data_type: String = row.try_get("data_type").unwrap_or_default();
+                    let schema = row.text_by_name("table_schema").unwrap_or_default();
+                    let table = row.text_by_name("table_name").unwrap_or_default();
+                    let column = row.text_by_name("column_name").unwrap_or_default();
+                    let data_type = row.text_by_name("data_type").unwrap_or_default();
                     tables
                         .entry((schema, table))
                         .or_default()
@@ -229,23 +224,22 @@ impl DccDatasourceSvc {
                 }
             }
             DatasourceKind::Mysql | DatasourceKind::Mariadb => {
-                let rows = sqlx::query(
+                let rows = pool.fetch_all(
                     "select table_schema as `table_schema`, table_name as `table_name`, \
                      column_name as `column_name`, data_type as `data_type` \
                      from information_schema.columns \
                      where table_schema = database() \
                      order by table_name, ordinal_position",
                 )
-                .fetch_all(&pool)
                 .await
                 .map_err(|e| {
                     SvcError::Runtime(anyhow!("数据源<{}>读取表结构失败: {e}", ds.name))
                 })?;
                 for row in rows {
-                    let schema: String = row.try_get("table_schema").unwrap_or_default();
-                    let table: String = row.try_get("table_name").unwrap_or_default();
-                    let column: String = row.try_get("column_name").unwrap_or_default();
-                    let data_type: String = row.try_get("data_type").unwrap_or_default();
+                    let schema = row.text_by_name("table_schema").unwrap_or_default();
+                    let table = row.text_by_name("table_name").unwrap_or_default();
+                    let column = row.text_by_name("column_name").unwrap_or_default();
+                    let data_type = row.text_by_name("data_type").unwrap_or_default();
                     tables
                         .entry((schema, table))
                         .or_default()
@@ -256,36 +250,36 @@ impl DccDatasourceSvc {
                 }
             }
             DatasourceKind::Sqlite => {
-                let rows = sqlx::query(
-                    "select name from sqlite_master \
-                     where type in ('table', 'view') and name not like 'sqlite_%' \
-                     order by name",
-                )
-                .fetch_all(&pool)
-                .await
-                .map_err(|e| {
-                    SvcError::Runtime(anyhow!("数据源<{}>读取表列表失败: {e}", ds.name))
-                })?;
+                let rows = pool
+                    .fetch_all(
+                        "select name from sqlite_master \
+                         where type in ('table', 'view') and name not like 'sqlite_%' \
+                         order by name",
+                    )
+                    .await
+                    .map_err(|e| {
+                        SvcError::Runtime(anyhow!("数据源<{}>读取表列表失败: {e}", ds.name))
+                    })?;
                 for row in rows {
-                    let table: String = row.try_get("name").unwrap_or_default();
+                    let table = row.text_by_name("name").unwrap_or_default();
                     // pragma_table_info 的表名不能绑参，只做单引号转义；表名来自
                     // sqlite_master，不是用户输入
                     let escaped = table.replace('\'', "''");
-                    let columns = sqlx::query(sqlx::AssertSqlSafe(format!(
-                        "select name, type from pragma_table_info('{escaped}') order by cid"
-                    )))
-                    .fetch_all(&pool)
-                    .await
-                    .map_err(|e| {
-                        SvcError::Runtime(anyhow!(
-                            "数据源<{}>读取表 {table} 字段失败: {e}",
-                            ds.name
+                    let columns = pool
+                        .fetch_all(&format!(
+                            "select name, type from pragma_table_info('{escaped}') order by cid"
                         ))
-                    })?;
+                        .await
+                        .map_err(|e| {
+                            SvcError::Runtime(anyhow!(
+                                "数据源<{}>读取表 {table} 字段失败: {e}",
+                                ds.name
+                            ))
+                        })?;
                     let mut cols = Vec::with_capacity(columns.len());
                     for col in columns {
-                        let name: String = col.try_get("name").unwrap_or_default();
-                        let data_type: String = col.try_get("type").unwrap_or_default();
+                        let name = col.text_by_name("name").unwrap_or_default();
+                        let data_type = col.text_by_name("type").unwrap_or_default();
                         cols.push(DccColumnSchemaVo { name, data_type });
                     }
                     tables.insert((String::new(), table), cols);
