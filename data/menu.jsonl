@@ -1,8 +1,6 @@
-{"a":"dcc","t":"002","c":"dcc-config","n":"校验配置","p":"/datasources","cp":null,"lt":1,"ic":"settings","v":true,"k":false,"en":true,"rm":"数据源、检查组与检查项"}
-{"a":"dcc","t":"002001","c":"datasource","n":"校验数据源","p":"/datasources","cp":"datasource","lt":1,"ic":"list","v":true,"k":false,"en":true,"rm":null}
-{"a":"dcc","t":"002002","c":"check-group","n":"校验检查组","p":"/check-groups","cp":"check-group","lt":1,"ic":"list","v":true,"k":false,"en":true,"rm":null}
-{"a":"dcc","t":"002003","c":"check-item","n":"校验检查项","p":"/check-items","cp":"check-item","lt":1,"ic":"list","v":true,"k":false,"en":true,"rm":null}
-{"a":"dcc","t":"003","c":"dcc-run","n":"校验执行","p":"/runs","cp":null,"lt":1,"ic":"play","v":true,"k":false,"en":true,"rm":"执行记录、状态与通知"}
-{"a":"dcc","t":"003001","c":"check-run","n":"校验执行记录","p":"/runs","cp":"check-run","lt":1,"ic":"list","v":true,"k":false,"en":true,"rm":null}
-{"a":"dcc","t":"003002","c":"check-state","n":"校验检查状态","p":"/runs","cp":"check-state","lt":1,"ic":"list","v":true,"k":false,"en":true,"rm":null}
-{"a":"dcc","t":"003003","c":"notify","n":"校验通知","p":"/notify","cp":"notify","lt":1,"ic":"list","v":true,"k":false,"en":true,"rm":null}
+{"a": "dcc", "t": "001", "c": "overview", "n": "概览", "p": "/", "cp": "overview", "lt": 1, "ic": "gauge", "v": true, "k": false, "en": true, "rm": null}
+{"a": "dcc", "t": "002", "c": "datasources", "n": "数据源", "p": "/datasources", "cp": "datasources", "lt": 1, "ic": "database", "v": true, "k": false, "en": true, "rm": null}
+{"a": "dcc", "t": "003", "c": "check-groups", "n": "分组", "p": "/check-groups", "cp": "check-groups", "lt": 1, "ic": "folder-tree", "v": true, "k": false, "en": true, "rm": null}
+{"a": "dcc", "t": "004", "c": "check-items", "n": "检查项", "p": "/check-items", "cp": "check-items", "lt": 1, "ic": "list-checks", "v": true, "k": false, "en": true, "rm": null}
+{"a": "dcc", "t": "005", "c": "notify", "n": "通知设置", "p": "/notify", "cp": "notify", "lt": 1, "ic": "bell", "v": true, "k": false, "en": true, "rm": null}
+{"a": "dcc", "t": "006", "c": "runs", "n": "运行记录", "p": "/runs", "cp": "runs", "lt": 1, "ic": "history", "v": true, "k": false, "en": true, "rm": null}
