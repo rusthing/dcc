@@ -6,10 +6,11 @@
  */
 
 import { AlertOutlined, BellOutlined, CheckCircleOutlined, DatabaseOutlined, PauseCircleOutlined } from '@ant-design/icons';
-import { Alert, Card, Col, Row, Statistic, Table, Tag, Typography } from 'antd';
+import { Alert, Card, Col, Row, Statistic, Tag, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { checkItemApi } from '../api/check-item';
+import { SpecTable } from '../components/SpecTable';
 import { checkRunApi } from '../api/check-run';
 import type { DccCheckItemVo, DccCheckRunVo, DccOverviewVo } from '../api/types';
 import { StatusTag } from '../components/StatusTag';
@@ -75,8 +76,11 @@ export default function Dashboard() {
         extra={<Link to="/runs">全部记录</Link>}
         loading={loading}
       >
-        <Table<DccCheckRunVo>
-          size="small"
+        <SpecTable<DccCheckRunVo>
+          pageKey="dcc-dashboard-runs"
+          fill={false}
+          seq={false}
+          tools={["refresh"]}
           rowKey="id"
           pagination={false}
           dataSource={runs}

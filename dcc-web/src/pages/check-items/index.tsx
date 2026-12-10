@@ -7,25 +7,7 @@
  */
 
 import { ApartmentOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import {
-  Alert,
-  App,
-  Button,
-  Card,
-  DatePicker,
-  Descriptions,
-  Empty,
-  Form,
-  Input,
-  Space,
-  Switch,
-  Dropdown,
-  Table,
-  Tag,
-  Tooltip,
-  Tree,
-  Typography,
-} from 'antd';
+import { Alert, App, Button, Card, DatePicker, Descriptions, Empty, Form, Input, Space, Switch, Dropdown, Tag, Tooltip, Tree, Typography,  } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -51,6 +33,7 @@ import {
   formatDurationMs,
   formatMs,
 } from '../../dic';
+import { SpecTable, type SpecSort } from '../../components/SpecTable';
 import { usePaged } from '../../hooks/usePaged';
 import { Modal } from '../../lib/federated-overlay';
 import { CheckItemFormModal, toCheckItemInput, type CheckItemFormValues } from './CheckItemForm';
@@ -91,6 +74,7 @@ export default function CheckItemPage() {
       }),
     [selectedGroup, keyword],
   );
+  const [sort, setSort] = useState<SpecSort | null>(null);
   const page = usePaged<DccCheckItemVo>(fetchPage, {}, 10);
   const [states, setStates] = useState<Record<string, DccCheckStateVo>>({});
   const [datasources, setDatasources] = useState<DccDatasourceVo[]>([]);
@@ -433,7 +417,11 @@ export default function CheckItemPage() {
         </div>
       </Card>
 
-      <Card className="dcc-card">
+      <Card
+        className="dcc-card"
+        style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+        styles={{ body: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } }}
+      >
         {page.error && <Alert type="error" showIcon message={page.error.message} style={{ marginBottom: 12 }} />}
         {Object.entries(loadErrors)
           .filter(([key]) => key !== 'groups')
@@ -474,11 +462,17 @@ export default function CheckItemPage() {
           </Button>
         </div>
 
-        <Table<DccCheckItemVo>
+        <SpecTable<DccCheckItemVo>
+          pageKey="dcc-check-items"
           rowKey="id"
           loading={page.loading}
           dataSource={page.data.list}
-          tableLayout="fixed"
+          onReload={loadAll}
+          sort={sort}
+          onSortChange={(next) => {
+            setSort(next);
+            page.search({ ...page.filters, _orderBy: next ? `${next.field}:${next.dir}` : undefined });
+          }}
           pagination={{
             current: page.pageNum,
             pageSize: page.pageSize,

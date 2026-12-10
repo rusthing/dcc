@@ -4,8 +4,7 @@
  * 只读：每次真正执行 SQL 落一条。试跑不落库，所以这里看不到试跑记录。
  */
 
-import { ReloadOutlined } from '@ant-design/icons';
-import { Alert, Button, Card, Descriptions, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Card, Descriptions, Select, Space, Tag, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { checkItemApi } from '../../api/check-item';
 import { checkRunApi } from '../../api/check-run';
@@ -13,9 +12,11 @@ import type { CheckStatus, DccCheckItemVo, DccCheckRunVo } from '../../api/types
 import { JsonView } from '../../components/JsonView';
 import { StatusTag } from '../../components/StatusTag';
 import { STATUS_OPTIONS, formatDurationMs, formatMs } from '../../dic';
+import { SpecTable, type SpecSort } from '../../components/SpecTable';
 import { usePaged } from '../../hooks/usePaged';
 
 export default function RunPage() {
+  const [sort, setSort] = useState<SpecSort | null>(null);
   const page = usePaged<DccCheckRunVo>(checkRunApi.page, {}, 20);
   const [items, setItems] = useState<DccCheckItemVo[]>([]);
   const [itemId, setItemId] = useState<string | undefined>();
@@ -32,7 +33,12 @@ export default function RunPage() {
   };
 
   return (
-    <Card className="dcc-card">
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <Card
+      className="dcc-card"
+      style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+      styles={{ body: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } }}
+    >
       {page.error && <Alert type="error" showIcon message={page.error.message} style={{ marginBottom: 12 }} />}
       <div className="dcc-toolbar" style={{ marginBottom: 12 }}>
         <Space wrap>
@@ -60,15 +66,21 @@ export default function RunPage() {
               applyFilters(itemId, value);
             }}
           />
-          <Button icon={<ReloadOutlined />} onClick={page.reload}>刷新</Button>
         </Space>
       </div>
 
-      <Table<DccCheckRunVo>
+      <SpecTable<DccCheckRunVo>
+        pageKey="dcc-runs"
         rowKey="id"
         loading={page.loading}
         dataSource={page.data.list}
-        scroll={{ x: 1100 }}
+        minWidth={1100}
+        onReload={page.reload}
+        sort={sort}
+        onSortChange={(next) => {
+          setSort(next);
+          page.search({ ...page.filters, _orderBy: next ? `${next.field}:${next.dir}` : undefined });
+        }}
         pagination={{
           current: page.pageNum,
           pageSize: page.pageSize,
@@ -105,5 +117,6 @@ export default function RunPage() {
         locale={{ emptyText: '还没有运行记录；到点后由 jobx 触发扫描' }}
       />
     </Card>
+    </div>
   );
 }

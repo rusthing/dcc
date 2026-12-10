@@ -9,7 +9,8 @@
  * 每条检查项、也不是每个严重程度一份；不要再按 severity 切事件码。
  */
 
-import { App, Alert, Button, Empty, Form, Input, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
+import { SpecTable } from '../../components/SpecTable';
+import { App, Alert, Button, Empty, Form, Input, Popconfirm, Select, Space, Tag, Typography } from 'antd';
 import { Modal } from '../../lib/federated-overlay';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { msgApi, type MsgChannelRow, type MsgMessageRow, type MsgMessageTargetRow, type MsgTargetCategoryRow, type MsgTargetCategoryChannelRow, type MsgMessageTargetChannelRow } from '../../api/msg';
@@ -166,9 +167,12 @@ export function NotifyTargets() {
         ) : targets.length === 0 ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有消息目标，这条报警不会发给任何人" />
         ) : (
-          <Table<MsgMessageTargetRow>
+          <SpecTable<MsgMessageTargetRow>
+            pageKey="dcc-notify-targets"
+            fill={false}
+            seq={false}
+            tools={["refresh"]}
             rowKey="id"
-            size="small"
             loading={loading}
             pagination={false}
             dataSource={targets}

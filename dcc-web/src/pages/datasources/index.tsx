@@ -5,12 +5,13 @@
  * 主机/端口/库名，试连是验证「改完还能不能连上」的入口。启停直接在状态列切换。
  */
 
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Card, Input, Popconfirm, Space, Switch, Table, Tag, Typography } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Card, Input, Popconfirm, Space, Switch, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { datasourceApi } from '../../api/datasource';
 import type { DatasourceKind, DccDatasourceVo } from '../../api/types';
 import { DATASOURCE_KIND_LABEL } from '../../dic';
+import { SpecTable, type SpecSort } from '../../components/SpecTable';
 import { usePaged } from '../../hooks/usePaged';
 import { DatasourceFormModal, toDatasourceInput, type DatasourceFormValues } from './DatasourceForm';
 
@@ -32,6 +33,13 @@ export default function DatasourcePage() {
   const [submitting, setSubmitting] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [toggleId, setToggleId] = useState<string | null>(null);
+  /** 列头三态排序（服务端 `_orderBy`） */
+  const [sort, setSort] = useState<SpecSort | null>(null);
+
+  const changeSort = (next: SpecSort | null) => {
+    setSort(next);
+    page.search({ ...page.filters, _orderBy: next ? `${next.field}:${next.dir}` : undefined });
+  };
 
   const openCreate = () => {
     setEditing(null);
@@ -99,7 +107,12 @@ export default function DatasourcePage() {
   };
 
   return (
-    <Card className="dcc-card">
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+    <Card
+      className="dcc-card"
+      style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+      styles={{ body: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } }}
+    >
       {page.error && <Alert type="error" showIcon message={page.error.message} style={{ marginBottom: 12 }} />}
       <div className="dcc-toolbar" style={{ marginBottom: 12 }}>
         <Space>
@@ -111,15 +124,18 @@ export default function DatasourcePage() {
             onChange={(event) => setKeyword(event.target.value)}
             onSearch={(value) => page.search({ _keyword: value.trim() || undefined })}
           />
-          <Button icon={<ReloadOutlined />} onClick={page.reload}>刷新</Button>
         </Space>
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增数据源</Button>
       </div>
 
-      <Table<DccDatasourceVo>
+      <SpecTable<DccDatasourceVo>
+        pageKey="dcc-datasources"
         rowKey="id"
         loading={page.loading}
         dataSource={page.data.list}
+        onReload={page.reload}
+        sort={sort}
+        onSortChange={changeSort}
         pagination={{
           current: page.pageNum,
           pageSize: page.pageSize,
@@ -185,5 +201,6 @@ export default function DatasourcePage() {
         onSubmit={(values) => void submit(values)}
       />
     </Card>
+    </div>
   );
 }
