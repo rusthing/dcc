@@ -15,14 +15,15 @@ import type {
 } from '../api/types';
 
 /**
- * 数据检查报警的**消息模板编码**（不是逐项报警事件码）。
+ * 报警事件码**逐检查项生成**，前端不再持有任何共享事件码常量。
  *
- * 报警侧每条检查项有自己的事件码（`dcc_check_item.event_code`），告警事件码照常
- * 下发；报警策略把 `template_code` 指到这一条消息配置，四档严重程度按级别规则
- * 路由。改这里必须同步：dcc-svr 的 `BREACH_EVENT_CODE`、msg 的
- * `dcc.check.breach` 消息初始化数据；构建脚本会做三方一致性检查。
+ * 一条检查项一个事件码（`dcc.check.<检查项ID>`），报警中心与消息中心各自按这个
+ * 编码登记一条记录，名称都是检查项名称。历史上曾用一条共享消息（`dcc.check` 下的
+ * `breach`）承载全部检查项的通知，靠消息目标的「生效条件」分流；那套做法让消息名
+ * 退化成事件码、也让「不同项配不同目标」变得不可读，已废弃。拼接规则只在后端的
+ * `DccAlarmUtils::event_code_of` 一处定义，`scripts/check-dcc-event-code.mjs`
+ * 会守住它。
  */
-export const DCC_BREACH_EVENT_CODE = 'dcc.check.breach';
 
 /** 字典的 key 是数字，但 `Object.keys` 返回字符串；统一转回数字，避免 Select 显示原值 */
 function numericOptions<T extends number>(label: Record<T, string>): { value: T; label: string }[] {

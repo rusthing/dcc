@@ -44,11 +44,14 @@ use std::sync::OnceLock;
 use tracing::{info, warn};
 use wheel_rs::time_utils::now_ms;
 
-/// 数据检查异常在**消息中心**的路由事件编码
+/// 数据检查异常在**消息中心**不使用共享事件编码
 ///
-/// 报警侧逐检查项一个事件码（`dcc_check_item.event_code`），便于按项配置防抖与
-/// 恢复粘性；消息目标仍统一挂在这一条消息上，由策略的 `msg_event_code` 指过来。
-pub const BREACH_EVENT_CODE: &str = "dcc.check.breach";
+/// 报警侧逐检查项一个事件码（`dcc_check_item.event_code`），消息中心也同样逐项
+/// 一条消息记录：报警中心按策略的 `event_code` 登记消息、名称取策略名称（即
+/// 检查项名称），策略再把通知直接发到这条消息上（`msg_event_code` 留空 =
+/// 用自身的事件码查消息）。这样「报警中心的事件名」和「消息中心的消息名」是
+/// 同一个字符串，配置目标也落到具体检查项上，不再需要靠生效条件从一个共享
+/// 事件里分流，更不会出现列表里一长串事件码。
 
 /// 报警事件名称允许的最大字符数
 ///
@@ -489,14 +492,14 @@ async fn query_message_queue(
     Ok(ro.extra.map(|vo| vo.id.0))
 }
 
-/// # 登记一条「级别规则路由」事件策略（已存在则只同步名称）
+/// # 登记一条「级别规则路由」事件策略（已存在则同步检查中心拥有的字段）
 ///
-/// **只补不改**：模板、窗口、提醒间隔、启用状态都是运营在报警中心维护的数据，
-/// 服务重启不应该把它们覆盖回默认值。
+/// **只补不改**：模板、窗口、提醒间隔、启用状态、级别规则都是运营在报警中心
+/// 维护的数据，服务重启不应该把它们覆盖回默认值。
 ///
-/// **唯一的例外是名称**：事件名称由检查中心拥有（它就是检查项名称），检查项
-/// 改名后不跟着改，报警中心里的事件名就会和实际检查项对不上。这只同步这一个
-/// 字段，其余配置一律不碰。
+/// **例外是四个字段，它们由检查中心拥有**，见 [`sync_policy_contract`]：名称、
+/// 消息指向、恢复方式（`auto_recover`/`hold_ms`）。这四项决定了报警叫什么、
+/// 发到哪条消息、以及能不能被窗口悄悄销掉，必须跟着检查中心的语义走。
 ///
 /// 策略的级别与队列都留空，级别由上报方给、队列由 `level_rules` 逐级决定。
 /// 策略与规则必须一次提交——报警中心要求规则恰好覆盖分组下的全部级别，分两步
@@ -510,11 +513,7 @@ async fn register_event_policy_with_rules(
     level_rules: Vec<AlarmPolicyLevelRuleOverrideDto>,
 ) -> anyhow::Result<()> {
     if let Some(existing) = find_policy(api_client, &spec.event_code).await? {
-        if existing.name == spec.name {
-            info!("事件策略已登记，跳过: {}", spec.event_code);
-            return Ok(());
-        }
-        sync_policy_name(api_client, &existing, &spec.name).await?;
+        sync_policy_contract(api_client, &existing, &spec).await?;
         return Ok(());
     }
 
@@ -538,11 +537,9 @@ async fn register_event_policy_with_rules(
         // 恢复粘性窗口对这套策略没有意义：恢复只认本中心的结束上报，见
         // `DccAlarmUtils::close`，所以不写 hold_ms。
         hold_ms: Some(None),
-        // 报警事件码逐项不同，消息配置默认全挂在 dcc.check.breach 上：同一条消息
-        // 下用目标「生效条件」（match_labels 命中 policyCode / alertLevelId）就能按
-        // 检查项、按级别分流，不必逐项建消息记录。这里是**默认值**——运营在报警
-        // 中心把某项改指到自己的消息记录后，本服务的「只补不改」不会再覆盖它。
-        msg_event_code: Some(Some(BREACH_EVENT_CODE.to_string())),
+        // 不指共享消息：留空即「用本策略的事件码查消息」，报警中心登记的那条
+        // 消息就是这项检查的专属消息（名称 = 检查项名称），目标也配在它上面。
+        msg_event_code: Some(None),
         // 关键：不允许报警中心按窗口到期销警。窗口只能说明「没人再报了」，
         // 不能说明数据正常了；恢复必须由本中心在数据真的正常时显式上报。
         auto_recover: Some(false),
@@ -570,35 +567,79 @@ async fn register_event_policy_with_rules(
     }
 }
 
-/// # 把报警中心的事件名称同步成检查项名称
+/// # 把已登记的策略拉回检查中心拥有的契约
 ///
-/// 只改 `name` 一个字段：模板、窗口、启用状态都是运营数据，不能被动。
-async fn sync_policy_name(
+/// 只有四个字段属于检查中心，其余（模板、窗口、提醒间隔、启用状态、级别规则）
+/// 一律不碰：
+///
+/// - `name`：事件名称就是检查项名称，检查项改名后必须跟着改；
+/// - `msg_event_code`：必须为空，通知发到「本策略事件码对应的那条消息」，也就是
+///   检查项自己的消息记录；指到共享消息会让消息名退化成事件码；
+/// - `auto_recover`：必须为 false，否则报警中心会在合并窗口/`hold_ms` 到期时
+///   自己销警，数据没恢复报警也没了；
+/// - `hold_ms`：必须为空，恢复没有「窗口」这回事。
+///
+/// 旧版本登记过 `msg_event_code = dcc.check.breach`、`auto_recover = true`、
+/// `hold_ms = 60000`，而「只补不改」不会覆盖已存在的策略，这套旧值会让新的
+/// 结束上报语义失效（60 秒后假恢复），所以这里必须纠正，且每一项都留日志。
+async fn sync_policy_contract(
     api_client: &AlarmEventPolicyApiClient,
     existing: &AlarmEventPolicyVo,
-    name: &str,
+    spec: &PolicySpec,
 ) -> anyhow::Result<()> {
-    let modify = AlarmEventPolicyModifyDto {
+    let mut drift: Vec<&'static str> = Vec::new();
+    if existing.name != spec.name {
+        drift.push("name");
+    }
+    if existing.msg_event_code.is_some() {
+        drift.push("msgEventCode");
+    }
+    if existing.auto_recover {
+        drift.push("autoRecover");
+    }
+    if existing.hold_ms.is_some() {
+        drift.push("holdMs");
+    }
+    if drift.is_empty() {
+        info!("事件策略已登记，跳过: {}", spec.event_code);
+        return Ok(());
+    }
+
+    warn!(
+        "事件策略 {} 偏离检查中心契约（{}），纠正为 name={}、msgEventCode=空、\
+         autoRecover=false、holdMs=空",
+        spec.event_code,
+        drift.join(","),
+        spec.name
+    );
+
+    let mut modify = AlarmEventPolicyModifyDto {
         id: Some(U64(existing.id.0)),
-        name: Some(name.to_string()),
         _current_user_id: U64(SYS_OPERATOR_USER_ID),
         ..Default::default()
     };
+    if existing.name != spec.name {
+        modify.name = Some(spec.name.clone());
+    }
+    if existing.msg_event_code.is_some() {
+        modify.msg_event_code = Some(None);
+    }
+    if existing.auto_recover {
+        modify.auto_recover = Some(false);
+    }
+    if existing.hold_ms.is_some() {
+        modify.hold_ms = Some(None);
+    }
     match api_client.modify(&modify).await {
         Ok(ro) if ro.is_ok() => {
             info!(
-                "事件策略名称已同步为检查项名称: event_code={}, {} -> {}",
-                existing.event_code, existing.name, name
+                "事件策略已按检查中心契约纠正: event_code={}, 旧名称={}",
+                spec.event_code, existing.name
             );
             Ok(())
         }
-        Ok(ro) => anyhow::bail!(
-            "事件策略 {} 改名失败（{} -> {}）: {ro:?}",
-            existing.event_code,
-            existing.name,
-            name
-        ),
-        Err(e) => anyhow::bail!("事件策略 {} 改名失败: {e:?}", existing.event_code),
+        Ok(ro) => anyhow::bail!("事件策略 {} 契约纠正失败: {ro:?}", spec.event_code),
+        Err(e) => anyhow::bail!("事件策略 {} 契约纠正失败: {e:?}", spec.event_code),
     }
 }
 

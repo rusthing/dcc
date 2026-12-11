@@ -1,20 +1,30 @@
 /**
- * # 报警通知目标
+ * # 报警通知目标（按检查项）
  *
  * 接收人属于消息中心，dcc 不存字段；这里只把 msg-svr 的「消息目标」入口搬到
  * 控制台，方便运营顺手维护。改动直接落 msg，和消息中心是同一份数据。
  *
- * 报警侧逐检查项一个事件码，但消息目标仍统一挂在 `dcc.check.breach` 这条消息
- * 上（报警策略写 `template_code`）；四档严重程度由报警中心的级别规则路由到队列。
- * **所有检查项共享同一组目标**，不是每条检查项、也不是每个严重程度一份。
+ * 一条检查项 = 一个报警事件码 = 消息中心的一条消息（名称就是检查项名称），所以
+ * 接收目标也是逐项一份：这一项配谁，只有这一项发给谁。想让全部检查项共用同一
+ * 组人，用「复制到其它检查项」一次套用，不要指望有一处「全局目标」——那会变成
+ * 「看着像某项自己的接收人，其实改了会影响所有人」。
  */
 
 import { SpecTable } from '../../components/SpecTable';
-import { App, Alert, Button, Empty, Form, Input, Popconfirm, Select, Space, Tag, Typography } from 'antd';
+import { App, Alert, Button, Checkbox, Empty, Form, Input, Popconfirm, Select, Space, Tag, Typography } from 'antd';
 import { Modal } from '../../lib/federated-overlay';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { msgApi, type MsgChannelRow, type MsgMessageRow, type MsgMessageTargetRow, type MsgTargetCategoryRow, type MsgTargetCategoryChannelRow, type MsgMessageTargetChannelRow } from '../../api/msg';
-import { DCC_BREACH_EVENT_CODE } from '../../dic';
+import { checkItemApi } from '../../api/check-item';
+import {
+  msgApi,
+  type MsgChannelRow,
+  type MsgMessageRow,
+  type MsgMessageTargetRow,
+  type MsgTargetCategoryRow,
+  type MsgTargetCategoryChannelRow,
+  type MsgMessageTargetChannelRow,
+} from '../../api/msg';
+import type { DccCheckItemVo, Id } from '../../api/types';
 
 interface FormValues {
   targetCategoryId: string;
@@ -25,6 +35,8 @@ interface FormValues {
 export function NotifyTargets() {
   const { message: toast } = App.useApp();
   const [form] = Form.useForm<FormValues>();
+  const [items, setItems] = useState<DccCheckItemVo[]>([]);
+  const [itemId, setItemId] = useState<string>('');
   const [message, setMessage] = useState<MsgMessageRow | null>(null);
   const [targets, setTargets] = useState<MsgMessageTargetRow[]>([]);
   const [categories, setCategories] = useState<MsgTargetCategoryRow[]>([]);
@@ -35,27 +47,34 @@ export function NotifyTargets() {
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<{ message: MsgMessageRow; target?: MsgMessageTargetRow } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copyTargets, setCopyTargets] = useState<string[]>([]);
+  const [copyOverwrite, setCopyOverwrite] = useState(true);
 
-  const load = useCallback(async () => {
+  const item = useMemo(
+    () => items.find((row) => String(row.id) === itemId) ?? null,
+    [items, itemId],
+  );
+
+  // 基础配置只在进页面时取一次：类别、渠道、类别默认渠道、目标→渠道绑定
+  const loadBase = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [cats, chans, catChans, binds, msg] = await Promise.all([
+      const [cats, chans, catChans, binds, rows] = await Promise.all([
         msgApi.categories(),
         msgApi.channels(),
         msgApi.categoryChannels(),
         msgApi.bindings(),
-        msgApi.messageByEventCode(DCC_BREACH_EVENT_CODE),
+        checkItemApi.list(),
       ]);
       setCategories(cats);
       setChannels(chans);
       setCategoryChannels(catChans);
       setBindings(binds);
-      setMessage(msg);
-      setTargets(msg ? await msgApi.targets(msg.id) : []);
-      if (!msg) {
-        setError(`msg 里缺少事件 ${DCC_BREACH_EVENT_CODE} 的消息，请先执行 msg 的 20261206000000_dcc_check_event.sql 迁移。`);
-      }
+      setItems(rows);
+      setItemId((current) => current || (rows[0] ? String(rows[0].id) : ''));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -64,8 +83,32 @@ export function NotifyTargets() {
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void loadBase();
+  }, [loadBase]);
+
+  // 选中检查项后只查它自己那条消息与目标
+  const loadTargets = useCallback(async (current: DccCheckItemVo | null) => {
+    if (!current) {
+      setMessage(null);
+      setTargets([]);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const msg = await msgApi.messageByEventCode(current.eventCode);
+      setMessage(msg);
+      setTargets(msg ? await msgApi.targets(msg.id) : []);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadTargets(item);
+  }, [item, loadTargets]);
 
   const categoryById = useMemo(() => new Map(categories.map((row) => [String(row.id), row])), [categories]);
   const channelById = useMemo(() => new Map(channels.map((row) => [String(row.id), row])), [channels]);
@@ -73,7 +116,7 @@ export function NotifyTargets() {
   const channelsOfTarget = useCallback(
     (targetId: string) =>
       bindings
-        .filter((row) => String(row.messageTargetId) === targetId)
+        .filter((row) => String(row.messageTargetId) === String(targetId))
         .map((row) => channelById.get(String(row.channelId)))
         .filter((row): row is MsgChannelRow => !!row),
     [bindings, channelById],
@@ -128,7 +171,7 @@ export function NotifyTargets() {
       }
       toast.success(editing.target ? '消息目标已更新' : '消息目标已新增');
       setEditing(null);
-      await load();
+      await loadTargets(item);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -140,11 +183,97 @@ export function NotifyTargets() {
     try {
       await msgApi.removeTarget(target.id);
       toast.success('消息目标已删除');
-      await load();
+      await loadTargets(item);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     }
   };
+
+  const openCopy = () => {
+    if (!targets.length) {
+      toast.warning('当前检查项还没有目标，没有可复制的配置');
+      return;
+    }
+    setCopyTargets(items.filter((row) => String(row.id) !== itemId).map((row) => String(row.id)));
+    setCopyOverwrite(true);
+    setCopyOpen(true);
+  };
+
+  /** 把当前检查项的目标整组抄给选中的检查项：抄「类别 + 标识 + 渠道」 */
+  const submitCopy = async () => {
+    const source = targets.map((row) => ({
+      targetCategoryId: String(row.targetCategoryId),
+      targetId: row.targetId,
+      channelIds: bindings
+        .filter((bind) => String(bind.messageTargetId) === String(row.id))
+        .map((bind) => String(bind.channelId)),
+    }));
+    const destIds = copyTargets.filter((id) => id !== itemId);
+    if (!destIds.length) {
+      toast.warning('请选择要套用的检查项');
+      return;
+    }
+    setCopying(true);
+    let okItems = 0;
+    const failures: string[] = [];
+    try {
+      for (const id of destIds) {
+        const dest = items.find((row) => String(row.id) === id);
+        if (!dest) continue;
+        try {
+          const destMessage = await msgApi.messageByEventCode(dest.eventCode);
+          if (!destMessage) {
+            failures.push(`${dest.name}：消息中心还没有它的消息记录`);
+            continue;
+          }
+          const existing = await msgApi.targets(destMessage.id);
+          for (const row of source) {
+            const hit = existing.find(
+              (current) =>
+                String(current.targetCategoryId) === row.targetCategoryId && current.targetId === row.targetId,
+            );
+            if (hit) {
+              if (!copyOverwrite) continue;
+              const have = bindings
+                .filter((bind) => String(bind.messageTargetId) === String(hit.id))
+                .map((bind) => String(bind.channelId));
+              const merged = Array.from(new Set([...have, ...row.channelIds]));
+              if (merged.length !== have.length) {
+                await msgApi.modifyTarget({
+                  id: hit.id,
+                  messageId: destMessage.id as Id,
+                  targetCategoryId: row.targetCategoryId,
+                  targetId: row.targetId,
+                  channelIds: merged,
+                });
+              }
+              continue;
+            }
+            await msgApi.addTarget({
+              messageId: destMessage.id,
+              targetCategoryId: row.targetCategoryId,
+              targetId: row.targetId,
+              channelIds: row.channelIds,
+            });
+          }
+          okItems += 1;
+        } catch (e) {
+          failures.push(`${dest.name}：${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      if (failures.length) {
+        toast.warning(`已套用 ${okItems} 项，${failures.length} 项失败：${failures.slice(0, 3).join('；')}`);
+      } else {
+        toast.success(`已套用到 ${okItems} 个检查项`);
+      }
+      setCopyOpen(false);
+      await loadTargets(item);
+    } finally {
+      setCopying(false);
+    }
+  };
+
+  const allDestSelected = items.length > 1 && copyTargets.filter((id) => id !== itemId).length === items.length - 1;
 
   return (
     <div>
@@ -152,20 +281,47 @@ export function NotifyTargets() {
         type="info"
         showIcon
         className="dcc-form-note"
-        message="这组目标影响所有检查项，不只是当前这一条。"
-        description="异常报警与执行失败共用同一条消息；严重程度由报警中心的级别规则路由到不同队列。这里只维护接收目标，模板与合并窗口请到报警中心修改。"
+        message="一条检查项一条消息，接收目标逐项配置。"
+        description="消息中心里这条消息的事件编码就是检查项的报警事件码，名称就是检查项名称。异常与执行失败共用这一条消息，严重程度由报警中心的级别规则路由到不同队列；模板与合并窗口请到报警中心修改。"
       />
       {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
       <div style={{ marginBottom: 20 }}>
         <Space style={{ marginBottom: 8 }} wrap>
-          <Typography.Text strong>数据检查异常 · 全部严重程度共用</Typography.Text>
-          <Typography.Text type="secondary" className="dcc-mono" style={{ fontSize: 12 }}>{DCC_BREACH_EVENT_CODE}</Typography.Text>
+          <Select
+            style={{ minWidth: 320 }}
+            placeholder="选择检查项"
+            value={itemId || undefined}
+            onChange={(value) => setItemId(value)}
+            options={items.map((row) => ({
+              value: String(row.id),
+              label: `${row.name}（${row.code}）`,
+            }))}
+            showSearch
+            optionFilterProp="label"
+          />
+          {message && (
+            <Typography.Text type="secondary" className="dcc-mono" style={{ fontSize: 12 }}>
+              {message.eventCode}
+            </Typography.Text>
+          )}
           {message && <Button size="small" onClick={openAdd}>新增目标</Button>}
+          {message && (
+            <Button size="small" onClick={openCopy} disabled={!targets.length || items.length < 2}>
+              复制到其它检查项
+            </Button>
+          )}
         </Space>
-        {!message ? (
-          <Alert type="warning" showIcon message={`msg 中找不到事件 ${DCC_BREACH_EVENT_CODE}`} />
+        {!item ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有检查项" />
+        ) : !message ? (
+          <Alert
+            type="warning"
+            showIcon
+            message={`消息中心还没有事件 ${item.eventCode} 的消息`}
+            description="报警中心启动时会按事件策略登记这条消息（名称取检查项名称）。没有它，这一项的报警发不出去。"
+          />
         ) : targets.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有消息目标，这条报警不会发给任何人" />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这一项还没有消息目标，报警不会发给任何人" />
         ) : (
           <SpecTable<MsgMessageTargetRow>
             pageKey="dcc-notify-targets"
@@ -205,7 +361,7 @@ export function NotifyTargets() {
                 render: (_, row) => (
                   <Space size={4}>
                     <Button size="small" onClick={() => openEdit(row)}>编辑</Button>
-                    <Popconfirm title="确认删除这个消息目标？" description="删除后立即生效，所有检查项都会少一个接收目标。" onConfirm={() => void removeTarget(row)}>
+                    <Popconfirm title="确认删除这个消息目标？" description="删除后立即生效，这一项的报警会少一个接收目标。" onConfirm={() => void removeTarget(row)}>
                       <Button size="small" danger>删除</Button>
                     </Popconfirm>
                   </Space>
@@ -278,6 +434,48 @@ export function NotifyTargets() {
             />
           </Form.Item>
         </Form>
+      </Modal>
+      <Modal
+        open={copyOpen}
+        title={`把「${item?.name ?? ''}」的目标套用到其它检查项`}
+        okText="套用"
+        confirmLoading={copying}
+        onCancel={() => setCopyOpen(false)}
+        onOk={() => void submitCopy()}
+        destroyOnHidden
+      >
+        <Space direction="vertical" style={{ width: '100%' }}>
+          <Typography.Text type="secondary">
+            共 {targets.length} 个目标、{Math.max(items.length - 1, 0)} 个候选检查项；已有的同类目标只补缺的渠道。
+          </Typography.Text>
+          <Select
+            mode="multiple"
+            style={{ width: '100%' }}
+            placeholder="选择检查项"
+            value={copyTargets}
+            onChange={(value) => setCopyTargets(value)}
+            options={items
+              .filter((row) => String(row.id) !== itemId)
+              .map((row) => ({ value: String(row.id), label: `${row.name}（${row.code}）` }))}
+            showSearch
+            optionFilterProp="label"
+          />
+          <Checkbox
+            checked={allDestSelected}
+            onChange={(e) =>
+              setCopyTargets(
+                e.target.checked
+                  ? items.filter((row) => String(row.id) !== itemId).map((row) => String(row.id))
+                  : [],
+              )
+            }
+          >
+            全选
+          </Checkbox>
+          <Checkbox checked={copyOverwrite} onChange={(e) => setCopyOverwrite(e.target.checked)}>
+            目标已存在时补齐渠道（不勾选则整条跳过）
+          </Checkbox>
+        </Space>
       </Modal>
     </div>
   );
