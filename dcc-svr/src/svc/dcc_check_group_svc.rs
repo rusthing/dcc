@@ -9,14 +9,25 @@ use std::collections::HashMap;
 
 use anyhow::anyhow;
 use robotech::dao::DaoError;
+use robotech::dao::sort::{
+    TreeMoveArgs, TreeSort, compact_tree_after_delete, compact_tree_gaps,
+    delete_tree_descendants, next_child_code, tree_lock, tree_move_node,
+};
 use robotech::db::get_db_conn;
-use robotech::macros::sortable;
+use robotech::macros::svc;
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
-use tracing::info;
+use tracing::{info, warn};
 
+use crate::config::get_app_config;
+use crate::dto::{
+    DccCheckGroupAddDto, DccCheckGroupModifyDto, DccCheckGroupQueryDto, DccCheckGroupSyncDto,
+};
 use crate::mo::dcc_check_group::{Column as GroupColumn, Entity as GroupEntity};
 use crate::mo::dcc_check_item::{Column as ItemColumn, Entity as ItemEntity};
+use crate::utils::DccAlarmUtils;
 use crate::vo::DccCheckGroupTreeVo;
+
+const CHECK_GROUP_SORT: TreeSort = TreeSort::new("dcc_check_group");
 
 /// 树编码的父路径：每层 3 位，去掉最后一段就是父节点；根节点没有父。
 fn parent_code_of(tree_code: &str) -> Option<String> {
@@ -24,12 +35,45 @@ fn parent_code_of(tree_code: &str) -> Option<String> {
 }
 
 /// # 检查分组服务
-#[sortable(
-    kind = "tree",
-    table = "dcc_check_group",
-    guard = "crate::svc::check_group_delete_guard"
+#[svc(
+    before_add = Self::before_add,
+    before_modify = Self::before_modify,
+    before_sync = Self::before_sync,
+    before_del_by_id = Self::before_del_by_id,
+    after_del_by_id = Self::after_del_by_id,
+    before_del_by_query_dto = Self::before_del_by_query_dto,
+    after_del_by_query_dto = Self::after_del_by_query_dto,
+    after_write = DccCheckGroupSvc::after_write
 )]
 pub struct DccCheckGroupSvc;
+
+/// 已存在记录的 code 必须与旧值一致；同步新 ID 时允许首次插入。
+async fn ensure_code_unchanged<C>(
+    db: &C,
+    id: U64,
+    submitted: &str,
+) -> Result<(), SvcError>
+where
+    C: ConnectionTrait + Sync,
+{
+    let Some(old) = GroupEntity::find_by_id(id.0 as i64)
+        .one(db)
+        .await
+        .map_err(|e| SvcError::Dao(DaoError::Db(e)))?
+    else {
+        // 让 DAO 的 RecordNotUpdated 触发 upsert 原有的“转新增”分支。
+        return Ok(());
+    };
+    if submitted != old.code {
+        return Err(SvcError::Validation(
+            validator::ValidationError::new("check_group_code_immutable").with_message(format!(
+                "检查分组稳定编码不可修改：{} -> {submitted}",
+                old.code
+            ).into()),
+        ));
+    }
+    Ok(())
+}
 
 /// 删除前的引用保护：整棵子树里只要挂着一个检查项就拒绝删除。
 ///
@@ -77,6 +121,165 @@ where
 // SvcError 体积较大且返回类型由宏约定，无法 Box，放行该 lint
 #[allow(clippy::result_large_err)]
 impl DccCheckGroupSvc {
+    /// 新增前同时确定主键、稳定 code 与树路径；DAO 看到 id 已存在不会再次生成。
+    async fn before_add<C>(
+        mut dto: DccCheckGroupAddDto,
+        db: &C,
+    ) -> Result<DccCheckGroupAddDto, SvcError>
+    where
+        C: ConnectionTrait + Sync,
+    {
+        let id = dto.id.map(|id| id.0).unwrap_or(idworker::next_id()?);
+        dto.id = Some(U64(id));
+        dto.code = Some(format!("dcc-check-group-{id}"));
+
+        tree_lock(db, &CHECK_GROUP_SORT).await?;
+        let parent = dto.parent_code.clone().flatten().unwrap_or_default();
+        dto.tree_code = Some(next_child_code(db, &CHECK_GROUP_SORT, None, &parent).await?);
+        Ok(dto)
+    }
+
+    /// 修改只接受名称/备注/父级；稳定 code 与 treeCode 均由服务端接管。
+    async fn before_modify<C>(
+        mut dto: DccCheckGroupModifyDto,
+        db: &C,
+    ) -> Result<DccCheckGroupModifyDto, SvcError>
+    where
+        C: ConnectionTrait + Sync,
+    {
+        if let (Some(id), Some(code)) = (dto.id, dto.code.as_deref())
+        {
+            ensure_code_unchanged(db, id, code).await?;
+        }
+        dto.code = None;
+        dto.tree_code = None;
+        let Some(id) = dto.id else {
+            return Ok(dto);
+        };
+        let new_parent = dto
+            .parent_code
+            .as_ref()
+            .map(|value| value.clone().unwrap_or_default());
+        if let Some(new_parent) = new_parent {
+            let operator = (dto._current_user_id.0 != 0)
+                .then_some(dto._current_user_id.0);
+            tree_move_node(
+                db,
+                TreeMoveArgs {
+                    spec: &CHECK_GROUP_SORT,
+                    id: id.0,
+                    new_scope: None,
+                    new_parent: Some(new_parent),
+                    operator_id: operator,
+                },
+            )
+            .await?;
+        }
+        Ok(dto)
+    }
+
+    /// 同步已存在记录时锁定位置与稳定 code；新 ID 首次插入则补齐树路径和 code。
+    async fn before_sync<C>(
+        mut dto: DccCheckGroupSyncDto,
+        db: &C,
+    ) -> Result<DccCheckGroupSyncDto, SvcError>
+    where
+        C: ConnectionTrait + Sync,
+    {
+        let id = dto.id.ok_or_else(|| {
+            SvcError::Validation(
+                validator::ValidationError::new("id_required").with_message("分组 ID 不能为空".into()),
+            )
+        })?;
+        let exists = GroupEntity::find_by_id(id.0 as i64)
+            .one(db)
+            .await
+            .map_err(|e| SvcError::Dao(DaoError::Db(e)))?
+            .is_some();
+        if exists {
+            if let Some(code) = dto.code.as_deref() {
+                ensure_code_unchanged(db, id, code).await?;
+            }
+            dto.code = None;
+            dto.tree_code = None;
+            return Ok(dto);
+        }
+
+        dto.code = Some(format!("dcc-check-group-{}", id.0));
+        tree_lock(db, &CHECK_GROUP_SORT).await?;
+        let parent = dto.parent_code.clone().flatten().unwrap_or_default();
+        dto.tree_code = Some(next_child_code(db, &CHECK_GROUP_SORT, None, &parent).await?);
+        Ok(dto)
+    }
+
+    async fn before_del_by_id<C>(id: U64, db: &C) -> Result<U64, SvcError>
+    where
+        C: ConnectionTrait + Sync,
+    {
+        check_group_delete_guard(db, id.0).await?;
+        delete_tree_descendants(db, &CHECK_GROUP_SORT, id.0, None).await?;
+        Ok(id)
+    }
+
+    async fn after_del_by_id<C>(
+        _id: U64,
+        one: DccCheckGroupVo,
+        db: &C,
+    ) -> Result<DccCheckGroupVo, SvcError>
+    where
+        C: ConnectionTrait + Sync,
+    {
+        compact_tree_after_delete(db, &CHECK_GROUP_SORT, None, &one.tree_code, None).await?;
+        Ok(one)
+    }
+
+    async fn before_del_by_query_dto<C>(
+        dto: DccCheckGroupQueryDto,
+        db: &C,
+    ) -> Result<DccCheckGroupQueryDto, SvcError>
+    where
+        C: ConnectionTrait + Sync,
+    {
+        let rows = Self::list_by_query_dto(dto.clone(), Some(db))
+            .await?
+            .extra
+            .unwrap_or_default();
+        // 先完成全部引用检查，再删除任何子孙：父子同时命中查询条件时，
+        // 不能在父级级联删除后又拿已消失的子 ID 做检查。
+        for row in &rows {
+            check_group_delete_guard(db, row.id.0).await?;
+        }
+        for row in &rows {
+            delete_tree_descendants(db, &CHECK_GROUP_SORT, row.id.0, None).await?;
+        }
+        Ok(dto)
+    }
+
+    async fn after_del_by_query_dto<C>(
+        _dto: DccCheckGroupQueryDto,
+        rows_affected: u64,
+        db: &C,
+    ) -> Result<u64, SvcError>
+    where
+        C: ConnectionTrait + Sync,
+    {
+        compact_tree_gaps(db, &CHECK_GROUP_SORT).await?;
+        Ok(rows_affected)
+    }
+
+    /// 本地事务提交后对账；alarm 不可用只记录，不回滚分组写入。
+    async fn after_write() {
+        let Ok(config) = get_app_config() else {
+            return;
+        };
+        if !config.api.contains_key("alarm") {
+            return;
+        }
+        if let Err(error) = DccAlarmUtils::sync_categories(&config.dcc.alarm).await {
+            warn!("检查分组写后同步 alarm 分类失败（下次 setup/写操作重试）: {error:#}");
+        }
+    }
+
     /// # 分组树
     ///
     /// 一次查出全部分组和每个组的直属检查项数，在内存里按 `parent_code` 拼树；
@@ -153,6 +356,7 @@ impl DccCheckGroupSvc {
             DccCheckGroupTreeVo {
                 id: group.id.to_string(),
                 tree_code: group.tree_code.clone(),
+                code: group.code.clone(),
                 parent_code: parent_code_of(&group.tree_code),
                 name: group.name.clone(),
                 remark: group.remark.clone(),

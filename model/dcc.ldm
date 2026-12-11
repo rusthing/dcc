@@ -2229,6 +2229,19 @@ ColnFKNameUse=No</a:ModelOptionsText>
 <o:EntityAttribute Ref="o2103"/>
 </c:Identifier.Attributes>
 </o:Identifier>
+<o:Identifier Id="o261211002">
+<a:ObjectID>20261211-4000-8000-0000-000000000002</a:ObjectID>
+<a:Name>稳定编码</a:Name>
+<a:Code>AK_CODE_DCC_CHECK_GROUP</a:Code>
+<a:CreationDate>1796918400</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1796918400</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:GlobalObjectID/>
+<c:Identifier.Attributes>
+<o:EntityAttribute Ref="o261211001"/>
+</c:Identifier.Attributes>
+</o:Identifier>
 </c:Identifiers>
 <c:PrimaryIdentifier>
 <o:Identifier Ref="o2102"/>
@@ -2245,6 +2258,20 @@ ColnFKNameUse=No</a:ModelOptionsText>
 <a:Comment>主键（雪花ID）</a:Comment>
 <a:DataType>LI</a:DataType>
 <a:Length>8</a:Length>
+<a:LogicalAttribute.Mandatory>1</a:LogicalAttribute.Mandatory>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
+<o:EntityAttribute Id="o261211001">
+<a:ObjectID>20261211-4000-8000-0000-000000000001</a:ObjectID>
+<a:Name>稳定分类编码</a:Name>
+<a:Code>code</a:Code>
+<a:CreationDate>1796918400</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1796918400</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>稳定分类编码，注册到 alarm/msg 时作为幂等键；新增后不可修改</a:Comment>
+<a:DataType>VA100</a:DataType>
+<a:Length>100</a:Length>
 <a:LogicalAttribute.Mandatory>1</a:LogicalAttribute.Mandatory>
 <a:GlobalObjectID/>
 </o:EntityAttribute>

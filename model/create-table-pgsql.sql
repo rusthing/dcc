@@ -59,6 +59,7 @@ comment on column dcc_datasource.password is
 /*==============================================================*/
 create table dcc_check_group (
    id                   INT8                 not null,
+   code                 VARCHAR(100)         not null,
    tree_code            VARCHAR(30)          not null,
    name                 VARCHAR(50)          not null,
    remark               VARCHAR(200),
@@ -75,6 +76,15 @@ comment on table dcc_check_group is
 comment on column dcc_check_group.tree_code is
 '路径枚举树编码：每层 3 位数字，如 001 / 001002；由服务端维护，字典序即树前序';
 
+comment on column dcc_check_group.code is
+'稳定分类编码，注册到 alarm/msg 时作为幂等键；新增后不可修改';
+
+/*==============================================================*/
+/* Index: AK_CODE_DCC_CHECK_GROUP                               */
+/*==============================================================*/
+create unique index AK_CODE_DCC_CHECK_GROUP on dcc_check_group (
+code
+);
 
 /*==============================================================*/
 /* Table: dcc_check_item                                        */

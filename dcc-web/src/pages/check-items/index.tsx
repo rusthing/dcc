@@ -7,7 +7,7 @@
  */
 
 import { ApartmentOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Card, DatePicker, Descriptions, Empty, Form, Input, Space, Switch, Dropdown, Tag, Tooltip, Tree, Typography,  } from 'antd';
+import { Alert, App, Button, Card, DatePicker, Descriptions, Empty, Form, Input, Select, Space, Switch, Dropdown, Tag, Tooltip, Tree, Typography,  } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -64,15 +64,17 @@ export default function CheckItemPage() {
   const [keyword, setKeyword] = useState('');
   const [groupTree, setGroupTree] = useState<DccCheckGroupTreeVo[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  const [selectedDatasource, setSelectedDatasource] = useState<string | undefined>();
   const fetchPage = useCallback(
     (params: QueryParams) =>
       checkItemApi.pageByGroup({
         treeCode: selectedGroup ?? undefined,
+        datasourceId: selectedDatasource,
         keyword: keyword || undefined,
         pageNum: Number(params._page ?? 1),
         pageSize: Number(params._size ?? 10),
       }),
-    [selectedGroup, keyword],
+    [selectedGroup, selectedDatasource, keyword],
   );
   const [sort, setSort] = useState<SpecSort | null>(null);
   const page = usePaged<DccCheckItemVo>(fetchPage, {}, 10);
@@ -166,11 +168,11 @@ export default function CheckItemPage() {
     void loadScanConfig();
   }, [loadStates, loadGroups, loadDatasources, loadScanConfig]);
 
-  // 选中分组或提交关键字后重新分页；fetchPage 闭包已经拿到最新条件
+  // 选中分组、切换数据源或提交关键字后回到第一页；fetchPage 闭包已拿到最新条件
   useEffect(() => {
     page.search({});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedGroup, keyword]);
+  }, [selectedGroup, selectedDatasource, keyword]);
 
   const groupPaths = useMemo(() => pathMap(groupTree), [groupTree]);
   const datasourceNames = useMemo(
@@ -447,6 +449,19 @@ export default function CheckItemPage() {
               onChange={(event) => setKeywordInput(event.target.value)}
               onSearch={(value) => setKeyword(value.trim())}
             />
+            <Select
+              allowClear
+              showSearch
+              placeholder="全部数据源"
+              style={{ width: 200 }}
+              optionFilterProp="label"
+              options={datasources.map((datasource) => ({
+                value: datasource.id,
+                label: datasource.name,
+              }))}
+              value={selectedDatasource}
+              onChange={(value) => setSelectedDatasource(value)}
+            />
             <Button icon={<ReloadOutlined />} onClick={loadAll}>
               刷新
             </Button>
@@ -574,7 +589,7 @@ export default function CheckItemPage() {
               ),
             },
           ]}
-          locale={{ emptyText: <Empty description={selectedGroup ? '这个分组下还没有检查项' : '还没有检查项；先建一条只读 SQL 试试'} /> }}
+          locale={{ emptyText: <Empty description={selectedGroup || selectedDatasource || keyword ? '当前筛选条件下没有检查项' : '还没有检查项；先建一条只读 SQL 试试'} /> }}
         />
       </Card>
 

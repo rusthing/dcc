@@ -12,6 +12,8 @@ pub struct DccCheckGroupTreeVo {
     pub id: String,
     /// 树编码
     pub tree_code: String,
+    /// 稳定业务编码
+    pub code: String,
     /// 父分组编码
     pub parent_code: Option<String>,
     /// 分组名称

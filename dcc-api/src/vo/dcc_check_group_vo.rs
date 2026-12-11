@@ -7,6 +7,8 @@ pub struct DccCheckGroupVo {
     pub id: u64,
     /// 树编码（字典序即树前序）
     pub tree_code: String,
+    /// 稳定业务编码（新增后不可修改）
+    pub code: String,
     /// 分组名称
     pub name: String,
     /// 备注

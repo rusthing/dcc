@@ -2,6 +2,7 @@ import { apiDelete, apiGet, apiGetList, apiGetPage, apiPost, apiPut, type QueryP
 import type {
   DccCheckItemInput,
   DccCheckItemModifyInput,
+  DccCheckItemPageByGroupQuery,
   DccCheckItemVo,
   DccCheckTestDraftInput,
   DccCheckTestVo,
@@ -32,7 +33,9 @@ export const checkItemApi = {
   cancelSilence: (id: Id): Promise<unknown> => apiPost(`${BASE}/silence`, { id, cancel: true }),
   overview: (): Promise<DccOverviewVo> => apiGet(`${BASE}/overview`),
   scanConfig: (): Promise<DccScanConfigVo> => apiGet(`${BASE}/scan-config`),
-  /** 按分组树分页：treeCode 空=全部，__ungrouped=未分组，其它按整棵子树筛 */
-  pageByGroup: (params?: QueryParams): Promise<PageRx<DccCheckItemVo>> =>
+  /** 按分组树分页：treeCode 空=全部，__ungrouped=未分组，其它按整棵子树筛；datasourceId 可叠加 */
+  pageByGroup: (
+    params?: QueryParams & DccCheckItemPageByGroupQuery,
+  ): Promise<PageRx<DccCheckItemVo>> =>
     apiGetPage(`${BASE}/page-by-group`, params),
 };

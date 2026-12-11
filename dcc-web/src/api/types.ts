@@ -263,11 +263,25 @@ export interface DccCheckTestDraftInput {
 }
 
 
+/** 按分组树分页查询检查项；数据源、分组与关键字可组合 */
+export interface DccCheckItemPageByGroupQuery {
+  treeCode?: string;
+  /** 数据源 ID；不传表示全部数据源 */
+  datasourceId?: Id;
+  keyword?: string;
+  pageNum?: number;
+  pageSize?: number;
+  _page?: number;
+  _size?: number;
+}
+
 /** 检查分组 */
 export interface DccCheckGroupVo extends AuditFields {
   id: Id;
   /** 路径枚举树编码，字典序即树前序 */
   treeCode: string;
+  /** 稳定业务编码，新增后不可修改 */
+  code: string;
   /** 父分组编码 */
   parentCode?: string | null;
   name: string;
@@ -278,6 +292,8 @@ export interface DccCheckGroupVo extends AuditFields {
 export interface DccCheckGroupTreeVo {
   id: Id;
   treeCode: string;
+  /** 稳定业务编码，新增后不可修改 */
+  code: string;
   parentCode?: string | null;
   name: string;
   remark?: string | null;

@@ -103,6 +103,7 @@ pub async fn silence(
     path = "/dcc/check-item/page-by-group",
     params(
         ("treeCode" = Option<String>, Query, description = "分组树编码；空=全部，__ungrouped=未分组"),
+        ("datasourceId" = Option<robotech::api::U64>, Query, description = "数据源 ID；不传=全部"),
         ("keyword" = Option<String>, Query, description = "编码/名称关键字"),
         ("pageNum" = Option<u64>, Query, description = "页码"),
         ("pageSize" = Option<u64>, Query, description = "页大小")

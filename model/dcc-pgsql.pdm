@@ -5372,6 +5372,20 @@ DAT 1796894443</a:History>
 <a:Column.Mandatory>1</a:Column.Mandatory>
 <a:GlobalObjectID/>
 </o:Column>
+<o:Column Id="o261211011">
+<a:ObjectID>20261211-4000-8000-0000-000000000011</a:ObjectID>
+<a:Name>稳定分类编码</a:Name>
+<a:Code>code</a:Code>
+<a:CreationDate>1796918400</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1796918400</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>稳定分类编码，注册到 alarm/msg 时作为幂等键；新增后不可修改</a:Comment>
+<a:DataType>VARCHAR(100)</a:DataType>
+<a:Length>100</a:Length>
+<a:Column.Mandatory>1</a:Column.Mandatory>
+<a:GlobalObjectID/>
+</o:Column>
 <o:Column Id="o3103">
 <a:ObjectID>F12EB999-556A-4219-BC93-0CF2E716B34C</a:ObjectID>
 <a:Name>树编码</a:Name>
@@ -5497,6 +5511,19 @@ DAT 1796894443</a:History>
 <o:Column Ref="o3103"/>
 </c:Key.Columns>
 </o:Key>
+<o:Key Id="o261211012">
+<a:ObjectID>20261211-4000-8000-0000-000000000012</a:ObjectID>
+<a:Name>稳定编码</a:Name>
+<a:Code>AK_CODE_DCC_CHECK_GROUP</a:Code>
+<a:CreationDate>1796918400</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1796918400</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:GlobalObjectID/>
+<c:Key.Columns>
+<o:Column Ref="o261211011"/>
+</c:Key.Columns>
+</o:Key>
 </c:Keys>
 <c:Indexes>
 <o:Index Id="o3112">
@@ -5555,6 +5582,36 @@ DAT 1796894443</a:History>
 </c:Column>
 <c:Elements>
 <o:Column Ref="o3103"/>
+</c:Elements>
+</o:IndexColumn>
+</c:IndexColumns>
+</o:Index>
+<o:Index Id="o261211013">
+<a:ObjectID>20261211-4000-8000-0000-000000000013</a:ObjectID>
+<a:Name>AK_CODE_DCC_CHECK_GROUP</a:Name>
+<a:Code>AK_CODE_DCC_CHECK_GROUP</a:Code>
+<a:CreationDate>1796918400</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1796918400</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:GlobalObjectID/>
+<a:Unique>1</a:Unique>
+<c:LinkedObject>
+<o:Key Ref="o261211012"/>
+</c:LinkedObject>
+<c:IndexColumns>
+<o:IndexColumn Id="o261211014">
+<a:ObjectID>20261211-4000-8000-0000-000000000014</a:ObjectID>
+<a:CreationDate>1796918400</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1796918400</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:GlobalObjectID/>
+<c:Column>
+<o:Column Ref="o261211011"/>
+</c:Column>
+<c:Elements>
+<o:Column Ref="o261211011"/>
 </c:Elements>
 </o:IndexColumn>
 </c:IndexColumns>

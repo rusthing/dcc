@@ -1,6 +1,6 @@
 {"a": "dcc", "t": "001", "c": "overview", "n": "概览", "p": "/", "cp": "overview", "lt": 1, "ic": "gauge", "v": true, "k": false, "en": true, "rm": null}
 {"a": "dcc", "t": "002", "c": "datasources", "n": "数据源", "p": "/datasources", "cp": "datasources", "lt": 1, "ic": "database", "v": true, "k": false, "en": true, "rm": null}
-{"a": "dcc", "t": "003", "c": "check-groups", "n": "分组", "p": "/check-groups", "cp": "check-groups", "lt": 1, "ic": "folder-tree", "v": true, "k": false, "en": true, "rm": null}
+{"a": "dcc", "t": "003", "c": "check-groups", "n": "事件分类", "p": "/check-groups", "cp": "check-groups", "lt": 1, "ic": "folder-tree", "v": true, "k": false, "en": true, "rm": "数据检查来源下的业务分类；数据源连接在检查项中单独筛选"}
 {"a": "dcc", "t": "004", "c": "check-items", "n": "检查项", "p": "/check-items", "cp": "check-items", "lt": 1, "ic": "list-checks", "v": true, "k": false, "en": true, "rm": null}
 {"a": "dcc", "t": "005", "c": "notify", "n": "通知设置", "p": "/notify", "cp": "notify", "lt": 1, "ic": "bell", "v": true, "k": false, "en": true, "rm": null}
 {"a": "dcc", "t": "006", "c": "runs", "n": "运行记录", "p": "/runs", "cp": "runs", "lt": 1, "ic": "history", "v": true, "k": false, "en": true, "rm": null}

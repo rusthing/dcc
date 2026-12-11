@@ -135,6 +135,8 @@ pub struct DccCheckGroupTreeQueryDto {
 pub struct DccCheckGroupPageDto {
     /// 分组树编码；空=全部，__ungrouped=未分组
     pub tree_code: Option<String>,
+    /// 数据源 ID；不传=全部数据源
+    pub datasource_id: Option<U64>,
     /// 编码/名称关键字
     pub keyword: Option<String>,
     /// 页码（从 1 开始）

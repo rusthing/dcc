@@ -451,7 +451,7 @@ impl DccCheckItemSvc {
     /// # 按分组树分页
     ///
     /// 选中父分组时按整棵子树筛，而不是只筛直属检查项；`treeCode` 为空查全部，
-    /// `__ungrouped` 查未分组。关键字只匹配编码/名称。
+    /// `__ungrouped` 查未分组。数据源与关键字条件叠加，关键字只匹配编码/名称。
     pub async fn page_by_group(
         dto: crate::dto::DccCheckGroupPageDto,
     ) -> Result<Ro<robotech::api::PageRx<crate::vo::DccCheckItemVo>>, SvcError> {
@@ -483,6 +483,9 @@ impl DccCheckItemSvc {
                 }
                 query = query.filter(ItemColumn::GroupId.is_in(subtree_ids));
             }
+        }
+        if let Some(datasource_id) = dto.datasource_id {
+            query = query.filter(ItemColumn::DatasourceId.eq(datasource_id.to_db_value()));
         }
         if let Some(keyword) = dto
             .keyword
