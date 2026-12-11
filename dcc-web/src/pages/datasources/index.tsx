@@ -13,7 +13,12 @@ import type { DatasourceKind, DccDatasourceVo } from '../../api/types';
 import { DATASOURCE_KIND_LABEL } from '../../dic';
 import { SpecTable, type SpecSort } from '../../components/SpecTable';
 import { usePaged } from '../../hooks/usePaged';
-import { DatasourceFormModal, toDatasourceInput, type DatasourceFormValues } from './DatasourceForm';
+import {
+  DatasourceFormModal,
+  toDatasourceInput,
+  toDatasourceTestDraft,
+  type DatasourceFormValues,
+} from './DatasourceForm';
 
 /** 地址列：SQLite 显示文件路径，其余显示 host:port/database */
 function addressOf(record: DccDatasourceVo): string {
@@ -31,6 +36,7 @@ export default function DatasourcePage() {
   const [editing, setEditing] = useState<DccDatasourceVo | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [testingDraft, setTestingDraft] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [toggleId, setToggleId] = useState<string | null>(null);
   /** 列头三态排序（服务端 `_orderBy`） */
@@ -68,6 +74,18 @@ export default function DatasourcePage() {
       message.error(error instanceof Error ? error.message : String(error));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const testDraft = async (values: DatasourceFormValues) => {
+    setTestingDraft(true);
+    try {
+      const result = await datasourceApi.testDraft(toDatasourceTestDraft(values, editing));
+      message.success(result || '连接正常');
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setTestingDraft(false);
     }
   };
 
@@ -197,6 +215,8 @@ export default function DatasourcePage() {
         open={formOpen}
         editing={editing}
         submitting={submitting}
+        testing={testingDraft}
+        onTest={testDraft}
         onCancel={() => setFormOpen(false)}
         onSubmit={(values) => void submit(values)}
       />

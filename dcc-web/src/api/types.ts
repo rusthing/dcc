@@ -214,6 +214,21 @@ export interface DccDatasourceInput {
 
 export type DccDatasourceModifyInput = Partial<DccDatasourceInput> & { id: Id };
 
+/** 试连未保存的表单草稿；编辑态 id + 空密码表示沿用旧密码 */
+export interface DccDatasourceTestDraftInput {
+  id?: Id;
+  name: string;
+  kind: DatasourceKind;
+  host?: string;
+  port?: number;
+  databaseName?: string;
+  username?: string;
+  password?: string;
+  url?: string;
+  maxConns: number;
+  acquireTimeoutMs: Id;
+}
+
 /** 检查项新增 / 修改 */
 export interface DccCheckItemInput {
   code: string;

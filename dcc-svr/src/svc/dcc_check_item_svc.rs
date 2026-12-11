@@ -43,11 +43,11 @@ use crate::mo::dcc_check_state::{
 };
 use crate::mo::dcc_datasource::{Column as DsColumn, Entity as DsEntity};
 use crate::utils::alarm_utils::DccAlarmUtils;
-use alarm_api_client::get_alarm_api_client;
 use crate::utils::datasource_pool::{DatasourcePool, DsRow, pool_for};
 use crate::utils::expect_utils::{EvalOutcome, eval_rowset, eval_rule, rule_of_item};
 use crate::utils::sql_guard::ensure_read_only;
 use crate::vo::{DccCheckTestVo, DccOverviewVo, DccScanConfigVo};
+use alarm_api_client::get_alarm_api_client;
 
 #[svc(
     before_add = DccCheckItemSvc::before_add_hook,
@@ -70,7 +70,10 @@ impl DccCheckItemSvc {
     ) -> Result<DccCheckItemAddDto, SvcError> {
         // 报警事件码与检查项主键绑定：运营改编码不会影响已登记的报警策略。
         // 这里先定主键，DAO 看到已有 id 就不会再生成第二个。
-        let id = add_dto.id.map(|value| value.0).unwrap_or(idworker::next_id()?);
+        let id = add_dto
+            .id
+            .map(|value| value.0)
+            .unwrap_or(idworker::next_id()?);
         add_dto.id = Some(U64::from(id));
         add_dto.event_code = Some(format!("dcc.check.{id}"));
 
@@ -816,9 +819,7 @@ impl DccCheckItemSvc {
         // 手动执行只更新「这次看到什么」，不改调度：有状态就沿用原值，没有状态
         // 就让下一轮 tick 立刻把它当作到点项，而不是凭空排出一个新周期。
         let next_check_ms = if manual {
-            prev.as_ref()
-                .map(|p| p.next_check_ms)
-                .unwrap_or(now_i)
+            prev.as_ref().map(|p| p.next_check_ms).unwrap_or(now_i)
         } else {
             now_i.saturating_add(item.interval_ms)
         };
@@ -1190,11 +1191,7 @@ async fn ensure_datasource<C: ConnectionTrait>(id: u64, db: &C) -> Result<(), Sv
 /// 查询放进独立任务里跑，超时就把任务 abort：`sqlx` 的查询 future 借用了 SQL
 /// 字符串，不能直接塞进 `timeout`（需要 `'static`）；用 `spawn` + 拥有所有权的
 /// `String` 解决，同时保证超时的那一刻连接真的被掐断，而不是在后台慢慢跑。
-async fn run_sql(
-    pool: &DatasourcePool,
-    sql: &str,
-    timeout_ms: i64,
-) -> anyhow::Result<Vec<DsRow>> {
+async fn run_sql(pool: &DatasourcePool, sql: &str, timeout_ms: i64) -> anyhow::Result<Vec<DsRow>> {
     // 超时、只读事务与方言差异统一在连接池层处理；MySQL/Doris 的建连兼容性
     // 也封在那里，上层只关心「拿到统一的结果行」。
     pool.fetch_readonly_rows(sql, timeout_ms).await

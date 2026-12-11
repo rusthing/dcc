@@ -7,7 +7,7 @@ use robotech::macros::ctrl;
 #[ctrl]
 struct DccDatasourceCtrl;
 
-use crate::dto::{DccDatasourceSchemaDto, DccDatasourceTestDto};
+use crate::dto::{DccDatasourceSchemaDto, DccDatasourceTestDraftDto, DccDatasourceTestDto};
 use crate::vo::DccDatasourceSchemaVo;
 
 /// # 测试数据源连接
@@ -26,6 +26,23 @@ pub async fn test_connection(
     Json(dto): Json<DccDatasourceTestDto>,
 ) -> Result<Json<Ro<String>>, CtrlError> {
     Ok(Json(DccDatasourceSvc::test_connection(dto.id).await?))
+}
+
+/// # 试连未保存的数据源草稿
+///
+/// 新增/编辑弹窗里点「测试连接」时用：按当前表单值直连一次，不落库。
+#[utoipa::path(
+    post,
+    path = "/dcc/datasource/test-draft",
+    request_body = DccDatasourceTestDraftDto,
+    responses((status = OK, body = Ro<String>))
+)]
+#[debug_handler]
+#[log_call]
+pub async fn test_draft(
+    Json(dto): Json<DccDatasourceTestDraftDto>,
+) -> Result<Json<Ro<String>>, CtrlError> {
+    Ok(Json(DccDatasourceSvc::test_draft(dto).await?))
 }
 
 /// # 读取数据源表结构

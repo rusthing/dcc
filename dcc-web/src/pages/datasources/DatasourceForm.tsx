@@ -8,10 +8,15 @@
  * 统一在列表的「状态」列切换。
  */
 
-import { Alert, Col, Form, Input, InputNumber, Row, Segmented, Select } from 'antd';
+import { Alert, Button, Col, Form, Input, InputNumber, Row, Segmented, Select } from 'antd';
 import { useEffect, useState } from 'react';
 import { Modal } from '../../lib/federated-overlay';
-import type { DccDatasourceInput, DccDatasourceModifyInput, DccDatasourceVo } from '../../api/types';
+import type {
+  DccDatasourceInput,
+  DccDatasourceModifyInput,
+  DccDatasourceTestDraftInput,
+  DccDatasourceVo,
+} from '../../api/types';
 import { DATASOURCE_KIND_OPTIONS } from '../../dic';
 
 export type ConnectionMode = 'fields' | 'url';
@@ -79,6 +84,26 @@ export function toDatasourceInput(
   return { modify };
 }
 
+/** 把表单当前值收敛成「未保存试连」请求体 */
+export function toDatasourceTestDraft(
+  values: DatasourceFormValues,
+  editing: DccDatasourceVo | null,
+): DccDatasourceTestDraftInput {
+  return {
+    ...(editing ? { id: editing.id } : {}),
+    name: values.name?.trim() || editing?.name || '',
+    kind: values.kind as DccDatasourceInput['kind'],
+    host: values.host?.trim() || undefined,
+    port: values.port,
+    databaseName: values.databaseName?.trim() || undefined,
+    username: values.username?.trim() || undefined,
+    password: values.password?.trim() || undefined,
+    url: (values.url ?? '').trim(),
+    maxConns: values.maxConns,
+    acquireTimeoutMs: String(values.acquireTimeoutMs),
+  };
+}
+
 /** 判断图形化连接字段是否被改过：只改名称/备注时，编辑态密码可以留空 */
 function connectionChanged(values: DatasourceFormValues, editing: DccDatasourceVo | null): boolean {
   if (!editing) return true;
@@ -95,14 +120,18 @@ export function DatasourceFormModal({
   open,
   editing,
   submitting,
+  testing,
   onCancel,
   onSubmit,
+  onTest,
 }: {
   open: boolean;
   editing: DccDatasourceVo | null;
   submitting: boolean;
+  testing: boolean;
   onCancel: () => void;
   onSubmit: (values: DatasourceFormValues) => void;
+  onTest: (values: DatasourceFormValues) => Promise<void>;
 }) {
   const [form] = Form.useForm<DatasourceFormValues>();
   const [mode, setMode] = useState<ConnectionMode>('fields');
@@ -165,6 +194,33 @@ export function DatasourceFormModal({
       destroyOnHidden
       onCancel={onCancel}
       onOk={() => form.submit()}
+      footer={[
+        <Button key="cancel" onClick={onCancel}>
+          取消
+        </Button>,
+        <Button
+          key="test"
+          loading={testing}
+          disabled={testing || submitting}
+          onClick={() => {
+            form
+              .validateFields()
+              .then((values) => onTest({ ...values, connectionMode: mode }))
+              .catch(() => undefined);
+          }}
+        >
+          测试连接
+        </Button>,
+        <Button
+          key="save"
+          type="primary"
+          loading={submitting}
+          disabled={testing}
+          onClick={() => form.submit()}
+        >
+          保存
+        </Button>,
+      ]}
     >
       <Form
         form={form}

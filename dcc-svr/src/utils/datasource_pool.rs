@@ -100,7 +100,11 @@ macro_rules! ds_row_from_sqlx {
                 cells.push(Value::Number(value.into()));
                 unsupported.push(false);
             } else if let Ok(Some(value)) = row.try_get::<Option<f64>, _>(idx) {
-                cells.push(Number::from_f64(value).map(Value::Number).unwrap_or(Value::Null));
+                cells.push(
+                    Number::from_f64(value)
+                        .map(Value::Number)
+                        .unwrap_or(Value::Null),
+                );
                 unsupported.push(false);
             } else if let Ok(Some(value)) = row.try_get::<Option<bool>, _>(idx) {
                 cells.push(Value::Bool(value));
@@ -159,7 +163,10 @@ impl DatasourcePool {
                 Ok(rows.into_iter().map(DsRow::from).collect())
             }
             Self::MySql(pool) => {
-                let rows = sqlx::query(sql).fetch_all(pool).await?;
+                // Doris 的 COM_STMT_PREPARE_OK 比 MySQL 少 2 字节（无 warnings），
+                // sqlx 按 MySQL 协议硬编码 12 字节会报 PrepareOk expected 12 bytes。
+                // DCC 的 SQL 全部无绑定参数，用 raw_sql 走 COM_QUERY 文本协议即可。
+                let rows = sqlx::raw_sql(sql).fetch_all(pool).await?;
                 Ok(rows.into_iter().map(DsRow::from).collect())
             }
         }
@@ -170,7 +177,7 @@ impl DatasourcePool {
         let sql = sqlx::AssertSqlSafe(sql.to_string());
         match self {
             Self::Any(pool) => Ok(sqlx::query(sql).fetch_one(pool).await?.into()),
-            Self::MySql(pool) => Ok(sqlx::query(sql).fetch_one(pool).await?.into()),
+            Self::MySql(pool) => Ok(sqlx::raw_sql(sql).fetch_one(pool).await?.into()),
         }
     }
 
@@ -229,13 +236,13 @@ impl DatasourcePool {
                             // Doris 等库可能不支持显式事务；换一条连接直接查询，
                             // SQL 只读已由 sql_guard 保证
                             let mut fallback = pool.acquire().await?;
-                            let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                            let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
                                 .fetch_all(&mut *fallback)
                                 .await?;
                             return Ok(rows.into_iter().map(DsRow::from).collect());
                         }
                     };
-                    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
+                    let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
                         .fetch_all(&mut *tx)
                         .await?;
                     tx.commit().await?;
@@ -278,6 +285,61 @@ pub fn init_drivers() {
     sqlx::any::install_default_drivers();
 }
 
+/// # 按明文连接串建池（不缓存）
+///
+/// 保存前试连走这里：表单里的连接信息还没落库，不能进缓存，也不需要解密。
+/// `pool_for` 解密后复用同一份建池逻辑，避免两处协议兼容代码漂移。
+pub async fn connect_url(
+    kind: DatasourceKind,
+    url: &str,
+    max_conns: i32,
+    acquire_timeout_ms: u64,
+    name: &str,
+    id: Option<i64>,
+) -> anyhow::Result<DatasourcePool> {
+    let url = read_only_url(url)?;
+    let conn_error = |e: sqlx::Error| match id {
+        Some(id) => anyhow::anyhow!("连接数据源<{}>(id={}) 失败: {e}", name, id),
+        None => anyhow::anyhow!("连接数据源<{}> 失败: {e}", name),
+    };
+    let pool = match kind {
+        DatasourceKind::Mysql | DatasourceKind::Mariadb => {
+            // sqlx-mysql 默认建连时会执行
+            // `SET sql_mode=(SELECT CONCAT(@@sql_mode, ...)),time_zone=...,NAMES ...`；
+            // Doris/StarRocks 的 SET 只接受常量表达式，会直接拒绝。握手阶段已带
+            // utf8mb4 字符集，关掉这些 SET 对只读检查没有副作用。
+            let mut options = MySqlConnectOptions::from_str(&url)
+                .map_err(|e| anyhow::anyhow!("MySQL 连接串无效: {e}"))?;
+            options = options
+                .pipes_as_concat(false)
+                .no_engine_substitution(false)
+                .timezone(None)
+                .set_names(false);
+            let pool = MySqlPoolOptions::new()
+                .max_connections(u32::try_from(max_conns.max(1)).unwrap_or(1))
+                .acquire_timeout(Duration::from_millis(
+                    u64::try_from(acquire_timeout_ms).unwrap_or(0).max(100),
+                ))
+                .connect_with(options)
+                .await
+                .map_err(conn_error)?;
+            DatasourcePool::MySql(pool)
+        }
+        DatasourceKind::Postgres | DatasourceKind::Sqlite => {
+            let pool = AnyPoolOptions::new()
+                .max_connections(u32::try_from(max_conns.max(1)).unwrap_or(1))
+                .acquire_timeout(Duration::from_millis(
+                    u64::try_from(acquire_timeout_ms).unwrap_or(0).max(100),
+                ))
+                .connect(&url)
+                .await
+                .map_err(conn_error)?;
+            DatasourcePool::Any(pool)
+        }
+    };
+    Ok(pool)
+}
+
 /// # 取（或重建）数据源连接池
 ///
 /// ## 参数
@@ -297,46 +359,15 @@ pub async fn pool_for(ds: &DatasourceModel) -> anyhow::Result<DatasourcePool> {
     let kind = DatasourceKind::from_i16(ds.kind)
         .ok_or_else(|| anyhow::anyhow!("数据源<{}>类型未知: {}", ds.name, ds.kind))?;
     let url = decrypt(&ds.url)?;
-    let url = read_only_url(&url)?;
-    let pool = match kind {
-        DatasourceKind::Mysql | DatasourceKind::Mariadb => {
-            // sqlx-mysql 默认建连时会执行
-            // `SET sql_mode=(SELECT CONCAT(@@sql_mode, ...)),time_zone=...,NAMES ...`；
-            // Doris/StarRocks 的 SET 只接受常量表达式，会直接拒绝。握手阶段已带
-            // utf8mb4 字符集，关掉这些 SET 对只读检查没有副作用。
-            let mut options = MySqlConnectOptions::from_str(&url)
-                .map_err(|e| anyhow::anyhow!("MySQL 连接串无效: {e}"))?;
-            options = options
-                .pipes_as_concat(false)
-                .no_engine_substitution(false)
-                .timezone(None)
-                .set_names(false);
-            let pool = MySqlPoolOptions::new()
-                .max_connections(u32::try_from(ds.max_conns.max(1)).unwrap_or(1))
-                .acquire_timeout(Duration::from_millis(
-                    u64::try_from(ds.acquire_timeout_ms).unwrap_or(0).max(100),
-                ))
-                .connect_with(options)
-                .await
-                .map_err(|e| {
-                    anyhow::anyhow!("连接数据源<{}>(id={}) 失败: {e}", ds.name, ds.id)
-                })?;
-            DatasourcePool::MySql(pool)
-        }
-        DatasourceKind::Postgres | DatasourceKind::Sqlite => {
-            let pool = AnyPoolOptions::new()
-                .max_connections(u32::try_from(ds.max_conns.max(1)).unwrap_or(1))
-                .acquire_timeout(Duration::from_millis(
-                    u64::try_from(ds.acquire_timeout_ms).unwrap_or(0).max(100),
-                ))
-                .connect(&url)
-                .await
-                .map_err(|e| {
-                    anyhow::anyhow!("连接数据源<{}>(id={}) 失败: {e}", ds.name, ds.id)
-                })?;
-            DatasourcePool::Any(pool)
-        }
-    };
+    let pool = connect_url(
+        kind,
+        &url,
+        ds.max_conns,
+        u64::try_from(ds.acquire_timeout_ms).unwrap_or(0),
+        &ds.name,
+        Some(ds.id),
+    )
+    .await?;
 
     pools().write().await.insert(
         ds.id,
@@ -358,8 +389,8 @@ fn read_only_url(url: &str) -> anyhow::Result<String> {
     if !url.starts_with("sqlite:") {
         return Ok(url.to_string());
     }
-    let mut parsed = url::Url::parse(url)
-        .map_err(|e| anyhow::anyhow!("SQLite 连接串格式不正确: {e}"))?;
+    let mut parsed =
+        url::Url::parse(url).map_err(|e| anyhow::anyhow!("SQLite 连接串格式不正确: {e}"))?;
     if parsed.scheme() != "sqlite" {
         anyhow::bail!("SQLite 数据源必须使用 sqlite:// 连接串");
     }

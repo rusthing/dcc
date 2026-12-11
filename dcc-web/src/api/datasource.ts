@@ -3,6 +3,7 @@ import type {
   DccDatasourceModifyInput,
   DccDatasourceInput,
   DccDatasourceSchemaVo,
+  DccDatasourceTestDraftInput,
   DccDatasourceVo,
   Id,
   PageRx,
@@ -16,5 +17,7 @@ export const datasourceApi = {
   modify: (input: DccDatasourceModifyInput): Promise<DccDatasourceVo> => apiPut(BASE, input),
   remove: (id: Id): Promise<DccDatasourceVo> => apiDelete(`${BASE}/${id}`),
   testConnection: (id: Id): Promise<string> => apiPost(`${BASE}/test-connection`, { id }),
+  testDraft: (input: DccDatasourceTestDraftInput): Promise<string> =>
+    apiPost(`${BASE}/test-draft`, input),
   schema: (id: Id): Promise<DccDatasourceSchemaVo> => apiPost(`${BASE}/schema`, { id }),
 };

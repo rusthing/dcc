@@ -26,6 +26,7 @@ use robotech::macros::api_doc;
     search_list_ex,
     search_page_ex,
     test_connection,
+    test_draft,
     schema
 )]
 pub struct DccDatasourceApiDoc;

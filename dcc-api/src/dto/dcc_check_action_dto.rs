@@ -2,7 +2,7 @@
 //!
 //! 不是实体 CRUD 的载体：立即执行、试跑、静默三个动作各一份。
 
-use crate::dic::ExpectKind;
+use crate::dic::{DatasourceKind, ExpectKind};
 use robotech::api::U64;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -62,6 +62,30 @@ pub struct DccCheckTestDraftDto {
 pub struct DccDatasourceTestDto {
     /// 数据源 ID
     pub id: U64,
+}
+
+/// # 试连未保存的数据源草稿
+///
+/// 新增/编辑弹窗里点「测试连接」用：连接信息还没落库，不能按 ID 试连。
+/// 编辑态传 `id`，密码留空时服务端沿用旧密码；连接串留空表示不改。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DccDatasourceTestDraftDto {
+    /// 编辑中的数据源 ID；新增时不传
+    pub id: Option<U64>,
+    /// 名称（只用于错误信息定位）
+    pub name: String,
+    /// 类型
+    pub kind: DatasourceKind,
+    pub host: Option<String>,
+    pub port: Option<i32>,
+    pub database_name: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    /// 完整连接串；填了优先使用
+    pub url: String,
+    pub max_conns: i32,
+    pub acquire_timeout_ms: U64,
 }
 
 /// # 静默

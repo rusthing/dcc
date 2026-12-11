@@ -15,6 +15,7 @@ use robotech::macros::svc;
 use tracing::info;
 
 use crate::dic::DatasourceKind;
+use crate::dto::DccDatasourceTestDraftDto;
 use crate::mo::dcc_datasource::Entity as DsEntity;
 use crate::utils::connection_url::{ConnectionParts, build_url, normalize_parts, parse_url};
 use crate::utils::datasource_pool;
@@ -174,6 +175,90 @@ impl DccDatasourceSvc {
         Ok(Ro::success(format!("数据源<{}>连接正常", ds.name)).extra(Some("OK".to_string())))
     }
 
+    /// # 试连未保存的表单草稿
+    ///
+    /// 新增/编辑弹窗里的「测试连接」走这里：连接信息还没落库，按表单当前值
+    /// 直接建池跑 `select 1`，不写库、不进连接池缓存。编辑态密码留空时沿用
+    /// 旧密码，连接串留空表示图形字段优先。
+    pub async fn test_draft(dto: DccDatasourceTestDraftDto) -> Result<Ro<String>, SvcError> {
+        let db = get_db_conn()?;
+        let old = match dto.id {
+            Some(id) => Some(
+                DsEntity::find_by_id(i64::try_from(id.0).unwrap_or(i64::MAX))
+                    .one(db.as_ref())
+                    .await
+                    .map_err(|e| SvcError::Dao(DaoError::Db(e)))?
+                    .ok_or_else(|| SvcError::NotFound(format!("数据源 {} 不存在", id.0)))?,
+            ),
+            None => None,
+        };
+        let name = if dto.name.trim().is_empty() {
+            old.as_ref()
+                .map(|ds| ds.name.clone())
+                .unwrap_or_else(|| "草稿数据源".to_string())
+        } else {
+            dto.name.trim().to_string()
+        };
+
+        let raw_url = dto.url.trim();
+        let url = if !raw_url.is_empty() {
+            let parts = parse_url(dto.kind, raw_url)?;
+            if dto.kind == DatasourceKind::Sqlite {
+                build_url(dto.kind, &parts)?
+            } else {
+                raw_url.to_string()
+            }
+        } else {
+            let password = match dto
+                .password
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                Some(password) => Some(password.to_string()),
+                None => old
+                    .as_ref()
+                    .and_then(|ds| ds.password.as_deref())
+                    .map(decrypt)
+                    .transpose()?,
+            };
+            let parts = ConnectionParts {
+                host: dto
+                    .host
+                    .clone()
+                    .or_else(|| old.as_ref().and_then(|ds| ds.host.clone())),
+                port: dto.port.or_else(|| old.as_ref().and_then(|ds| ds.port)),
+                database_name: dto
+                    .database_name
+                    .clone()
+                    .or_else(|| old.as_ref().and_then(|ds| ds.database_name.clone())),
+                username: dto
+                    .username
+                    .clone()
+                    .or_else(|| old.as_ref().and_then(|ds| ds.username.clone())),
+                password,
+            };
+            build_url(dto.kind, &parts)?
+        };
+
+        let pool = datasource_pool::connect_url(
+            dto.kind,
+            &url,
+            dto.max_conns,
+            dto.acquire_timeout_ms.0,
+            &name,
+            old.as_ref().map(|ds| ds.id),
+        )
+        .await
+        .map_err(|e| SvcError::Runtime(anyhow!("数据源<{}>连接失败: {e}", name)))?;
+        pool.fetch_one("select 1")
+            .await
+            .map_err(|e| SvcError::Runtime(anyhow!("数据源<{}>执行 select 1 失败: {e}", name)))?;
+
+        info!("数据源<{}>草稿连接测试通过", name);
+        Ok(Ro::success(format!("数据源<{}>连接正常", name)).extra(Some("OK".to_string())))
+    }
+
     /// # 读取表与字段
     ///
     /// 只读 `information_schema` / `sqlite_master`，不给业务表加锁。返回顺序按
@@ -224,17 +309,18 @@ impl DccDatasourceSvc {
                 }
             }
             DatasourceKind::Mysql | DatasourceKind::Mariadb => {
-                let rows = pool.fetch_all(
-                    "select table_schema as `table_schema`, table_name as `table_name`, \
+                let rows = pool
+                    .fetch_all(
+                        "select table_schema as `table_schema`, table_name as `table_name`, \
                      column_name as `column_name`, data_type as `data_type` \
                      from information_schema.columns \
                      where table_schema = database() \
                      order by table_name, ordinal_position",
-                )
-                .await
-                .map_err(|e| {
-                    SvcError::Runtime(anyhow!("数据源<{}>读取表结构失败: {e}", ds.name))
-                })?;
+                    )
+                    .await
+                    .map_err(|e| {
+                        SvcError::Runtime(anyhow!("数据源<{}>读取表结构失败: {e}", ds.name))
+                    })?;
                 for row in rows {
                     let schema = row.text_by_name("table_schema").unwrap_or_default();
                     let table = row.text_by_name("table_name").unwrap_or_default();
