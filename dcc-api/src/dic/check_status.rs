@@ -3,8 +3,8 @@ use strum::{AsRefStr, Display, EnumString};
 
 /// 检查项的运行状态，对应 `dcc_check_state.status`。
 ///
-/// 只有 `Breached` 与 `Error` 会触发报警；`Normal` 恢复后不再上报，由报警中心
-/// 的合并窗口到期自动销警——恢复没有独立的「恢复接口」。
+/// 只有 `Breached` 与 `Error` 会触发报警；回到 `Normal` 时由本服务向报警中心
+/// 上报「条件已恢复」。报警策略是 `auto_recover = false`，窗口到期不会替它销警。
 #[dic(default = Normal)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, AsRefStr, Display, EnumString)]
 #[strum(serialize_all = "kebab-case")]

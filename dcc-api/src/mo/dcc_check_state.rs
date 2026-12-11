@@ -29,8 +29,11 @@ pub struct Model {
     pub next_check_ms: i64,
     /// 连续异常轮次
     pub breach_count: i32,
-    /// 最近一次上报报警时间（毫秒）
+    /// 最近一次上报报警成功的时间（毫秒），保留作历史线索，收尾时不清空
     pub last_alert_ms: Option<i64>,
+    /// 已上报报警对应的检查状态（0/1/2）：有值即表示报警中心还挂着一条该检查项的
+    /// 未收尾报警；它只在报警中心确认收尾后才会被清空
+    pub alerted_status: Option<i16>,
     /// 最近一次恢复时间（毫秒）
     pub recovered_ms: Option<i64>,
     /// 最近一次实际值（JSON 文本）

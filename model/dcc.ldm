@@ -1411,6 +1411,20 @@ ColnFKNameUse=No</a:ModelOptionsText>
 <o:EntityAttribute Ref="o2112"/>
 </c:Identifier.Attributes>
 </o:Identifier>
+<o:Identifier Id="o2114">
+<a:ObjectID>BF5DEBA2-136E-4420-8301-F3E6CED321D0</a:ObjectID>
+<a:Name>名称唯一</a:Name>
+<a:Code>name</a:Code>
+<a:CreationDate>1797000000</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1797000000</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>名称全局唯一：它就是报警中心与消息中心里的事件名称</a:Comment>
+<a:GlobalObjectID/>
+<c:Identifier.Attributes>
+<o:EntityAttribute Ref="o121"/>
+</c:Identifier.Attributes>
+</o:Identifier>
 </c:Identifiers>
 <c:PrimaryIdentifier>
 <o:Identifier Ref="o117"/>
@@ -1468,10 +1482,10 @@ ColnFKNameUse=No</a:ModelOptionsText>
 <a:Creator>张柏子</a:Creator>
 <a:ModificationDate>1795918430</a:ModificationDate>
 <a:Modifier>张柏子</a:Modifier>
-<a:Comment>检查项名称
-@len 1..=100</a:Comment>
-<a:DataType>VA100</a:DataType>
-<a:Length>100</a:Length>
+<a:Comment>检查项名称，同时就是报警中心与消息中心里的事件名称
+@len 1..=50</a:Comment>
+<a:DataType>VA50</a:DataType>
+<a:Length>50</a:Length>
 <a:LogicalAttribute.Mandatory>1</a:LogicalAttribute.Mandatory>
 <a:GlobalObjectID/>
 </o:EntityAttribute>
@@ -1857,9 +1871,23 @@ ColnFKNameUse=No</a:ModelOptionsText>
 <a:Creator>张柏子</a:Creator>
 <a:ModificationDate>1795918430</a:ModificationDate>
 <a:Modifier>张柏子</a:Modifier>
-<a:Comment>最后一次上报报警的时间（毫秒），用于续命</a:Comment>
+<a:Comment>最近一次上报报警成功的时间（毫秒），仅作排查线索</a:Comment>
 <a:DataType>LI</a:DataType>
 <a:Length>8</a:Length>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
+<o:EntityAttribute Id="o2115">
+<a:ObjectID>B42EF0B0-DD56-4A05-AEE2-F775222D9F8B</a:ObjectID>
+<a:Name>已上报状态</a:Name>
+<a:Code>alerted_status</a:Code>
+<a:CreationDate>1797000000</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1797000000</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>已上报报警对应的检查状态：有值即表示报警中心还挂着一条未收尾的报警，收尾成功后清空
+@enum CheckStatus</a:Comment>
+<a:DataType>SI</a:DataType>
+<a:Length>2</a:Length>
 <a:GlobalObjectID/>
 </o:EntityAttribute>
 <o:EntityAttribute Id="o150">

@@ -6,10 +6,16 @@
 //! jobx tick (默认 30s)
 //!   └─ scan_once
 //!       ├─ 取到点的检查项（next_check_ms <= now）→ 并发执行 SQL + 判据 → 写 run + state
-//!       └─ 对所有「异常/执行失败」且启用的检查项按最新状态重报一次（续命）
+//!       ├─ sync_alarms：状态迁移才动报警（成立 / 恢复 / 巡检终止）
+//!       ├─ cleanup_orphan_states：删已删除检查项的状态行，先给它挂着的报警收尾
+//!       └─ cleanup_history：清理过期运行记录
 //! ```
 //!
-//! 恢复不在这一层做：状态回到 `Normal` 后不再上报，报警中心合并窗口到期自动销警。
+//! 报警的生死由数据决定，不由「谁还在上报」决定：dcc 登记策略时用
+//! `auto_recover = false`，报警中心不会因为窗口到期或没人再报就把它销掉；唯一的
+//! 恢复路径是本层显式上报「检查结果已恢复正常」。停用、删除、上报中断都只能得到
+//! 「巡检终止」，绝不冒充恢复。
+//!
 //! 每个检查项只存一行状态，`next_check_ms` 同时是执行租约——jobx 消费组保证同一
 //! 时刻只有一个副本在扫，崩溃则下一轮照常执行。
 
@@ -42,11 +48,12 @@ use crate::mo::dcc_check_state::{
     ActiveModel as StateActiveModel, Column as StateColumn, Entity as StateEntity,
 };
 use crate::mo::dcc_datasource::{Column as DsColumn, Entity as DsEntity};
-use crate::utils::alarm_utils::DccAlarmUtils;
+use crate::utils::alarm_utils::{ALERT_NAME_MAX_CHARS, DccAlarmUtils};
 use crate::utils::datasource_pool::{DatasourcePool, DsRow, pool_for};
 use crate::utils::expect_utils::{EvalOutcome, eval_rowset, eval_rule, rule_of_item};
 use crate::utils::sql_guard::ensure_read_only;
 use crate::vo::{DccCheckTestVo, DccOverviewVo, DccScanConfigVo};
+use alarm_api::dic::AlarmCloseKind;
 use alarm_api_client::get_alarm_api_client;
 
 #[svc(
@@ -74,8 +81,22 @@ impl DccCheckItemSvc {
             .id
             .map(|value| value.0)
             .unwrap_or(idworker::next_id()?);
+        let event_code = DccAlarmUtils::event_code_of(id);
         add_dto.id = Some(U64::from(id));
-        add_dto.event_code = Some(format!("dcc.check.{id}"));
+        add_dto.event_code = Some(event_code.clone());
+
+        // 名称就是报警中心里的事件名称，先在这里把关：长度对得上策略的字段，
+        // 且不与既有检查项重名——重名意味着两个检查项抢同一个事件名，
+        // 运营在报警中心根本分不清是谁在报。
+        let name = add_dto
+            .name
+            .as_deref()
+            .ok_or_else(|| invalid("缺少检查项名称"))?;
+        let name = ensure_item_name(name, None, db).await?;
+        if let Err(e) = DccAlarmUtils::ensure_name_available(&name, &event_code).await {
+            return Err(invalid(format!("{e:#}")));
+        }
+        add_dto.name = Some(name);
 
         // 分组 ID 传 0 是「未分组」的显式写法；新分组 ID 是雪花号，永远不会是 0
         if let Some(group) = add_dto.group_id.flatten() {
@@ -121,6 +142,23 @@ impl DccCheckItemSvc {
         // 事件码是报警策略的定位键，改它会留下一条没人再上报的旧策略。
         if modify_dto.event_code.is_some() {
             return Err(invalid("报警事件码不可修改"));
+        }
+        // 改名要同步到报警策略，所以同样受「事件名称」的约束：长度、非空、全局唯一。
+        if let Some(name) = modify_dto.name.clone() {
+            let id = modify_dto
+                .id
+                .map(|id| i64::try_from(id.0).unwrap_or(i64::MAX))
+                .ok_or_else(|| invalid("缺少检查项 ID"))?;
+            let row = ItemEntity::find_by_id(id)
+                .one(db)
+                .await
+                .map_err(db_err)?
+                .ok_or_else(|| invalid(format!("检查项 {id} 不存在")))?;
+            let name = ensure_item_name(name.as_str(), Some(id), db).await?;
+            if let Err(e) = DccAlarmUtils::ensure_name_available(&name, &row.event_code).await {
+                return Err(invalid(format!("{e:#}")));
+            }
+            modify_dto.name = Some(name);
         }
         // `group_id` 在 ModifyDto 上是 Option<Option<U64>>：外层=是否提交，
         // 内层=具体值。JSON 里的 null 会被当成「没提交」，所以界面清空分组时
@@ -565,8 +603,9 @@ impl DccCheckItemSvc {
     ///    也算到点）；
     /// 2. 并发执行（`[dcc.scan].concurrency`），单条失败只记日志并落为「执行失败」，
     ///    不影响整轮；
-    /// 3. 对仍在异常/失败状态的检查项重报一次报警（续命）；
-    /// 4. 清理超过保留天数的运行记录。
+    /// 3. `sync_alarms`：状态迁移才动报警（成立 / 恢复 / 巡检终止）；
+    /// 4. 清理已删除检查项的状态行（先给它挂着的报警收尾）；
+    /// 5. 清理超过保留天数的运行记录。
     pub async fn scan_once() -> anyhow::Result<String> {
         let db = get_db_conn()?;
         let now = now_ms();
@@ -576,7 +615,7 @@ impl DccCheckItemSvc {
         let items: Vec<ItemModel> = ItemEntity::find().all(db.as_ref()).await?;
         let states = StateEntity::find().all(db.as_ref()).await.map_err(db_err)?;
         // 「停用数据源」必须是服务端语义：整轮扫描连池都不为它建，存量检查项
-        // 不再产生运行记录，也不再续命报警。
+        // 不再产生运行记录；它挂着的报警由 `sync_alarms` 以「巡检终止」收尾。
         let enabled_ds_ids: HashSet<i64> = DsEntity::find()
             .filter(DsColumn::Enabled.eq(true))
             .all(db.as_ref())
@@ -633,7 +672,7 @@ impl DccCheckItemSvc {
             }
         }
 
-        Self::renew_alarms(&items, &enabled_ds_ids, now).await?;
+        Self::sync_alarms(&items, &enabled_ds_ids, now).await?;
         Self::cleanup_orphan_states(db.as_ref(), &items).await?;
         Self::cleanup_history(db.as_ref(), now_i, config.scan.history_retention_days).await?;
 
@@ -816,6 +855,14 @@ impl DccCheckItemSvc {
         };
 
         let prev_last_ok = prev.as_ref().and_then(|p| p.last_ok_ms);
+        // 报警的两个标记（`last_alert_ms` = 最近一次上报成功的时间、
+        // `alerted_status` = 报的是哪种状态）**不在这里维护**：它们只在
+        // `sync_alarms` 里、且只在报警中心确认「上报成立」或「收尾完成」之后才写。
+        //
+        // 这一点很要紧。如果这里按状态顺手把它们清掉（比如一看到状态变化就当
+        // 「需要重报」而清空），那么「报警中心已经收下前一条报警、新的重报又失败」
+        // 这个时刻，dcc 就不再知道那条报警的存在——数据后来恢复正常时不会有人去
+        // 收尾，它就永久挂在报警中心。所以这里一律保留原值。
         // 手动执行只更新「这次看到什么」，不改调度：有状态就沿用原值，没有状态
         // 就让下一轮 tick 立刻把它当作到点项，而不是凭空排出一个新周期。
         let next_check_ms = if manual {
@@ -855,6 +902,7 @@ impl DccCheckItemSvc {
                     next_check_ms: Set(next_check_ms),
                     breach_count: Set(breach_count),
                     last_alert_ms: Set(None),
+                    alerted_status: Set(None),
                     recovered_ms: Set(recovered_ms),
                     actual_json: Set(Some(outcome.actual_json.clone())),
                     sample_json: Set(outcome.sample_json.clone()),
@@ -870,12 +918,39 @@ impl DccCheckItemSvc {
         Ok(())
     }
 
-    /// # 异常续命：每轮按最新状态重报一次
+    /// # 报警同步：把状态表上的结局推给报警中心
     ///
-    /// 只报「启用中」的检查项：停用/删除后立刻停止上报，报警中心窗口到期自动
-    /// 销警；这也是停用检查项的恢复语义。数据源停用同理——不再扫描的项也不该
-    /// 继续续命，否则页面上「已停用」和持续报警会同时成立。
-    async fn renew_alarms(
+    /// 判断只用一个字段：`dcc_check_state.alerted_status`——「报警中心那边还挂着
+    /// 一条报警，它是给哪种状态报的」。空值表示没有未收尾的报警。
+    ///
+    /// | 检查项 | alerted_status | 动作 |
+    /// |--------|----------------|------|
+    /// | 异常 / 执行失败 | 空 | 上报成立（首次异常、上一轮上报失败的重试） |
+    /// | 异常 / 执行失败 | 别的状态 | 重报一次：异常和执行失败的报警级别不同，得跟着变 |
+    /// | 异常 / 执行失败 | 就是当前状态 | 不动。报警已经在了，没有人会替它销警 |
+    /// | 正常 | 有值 | 上报结束（`Recovered`）——这是唯一的「恢复」出口 |
+    /// | 检查项/数据源已停用 | 有值 | 上报结束（`Stopped`）——巡检终止，不是恢复 |
+    /// | 正常 | 空 | 不动 |
+    ///
+    /// ## 为什么不再每轮重报
+    ///
+    /// 旧做法是「异常期间每轮 trigger 续命」，靠合并窗口活着。那有两个毛病：
+    /// 一是把「上报中断」和「数据正常」混成同一个结局（谁都可能先到）；二是
+    /// 每条检查项每轮都写一条事件日志、把「触发次数」刷成几百。现在策略是
+    /// `auto_recover = false`：报警不靠续命活着，只在状态真的变了的时候才动，
+    /// 而它要结束，只能由这里明说。
+    ///
+    /// ## 标记只在报警中心确认后才改
+    ///
+    /// `alerted_status` 与 `last_alert_ms` 只在上报/收尾**成功返回之后**才写。
+    /// 失败一律保持原样，下一轮自然重试——这样「报警中心已收下、我们却以为没
+    /// 报成」和反向的错位都不会出现，也就不会留下一条谁也收不了的孤儿报警。
+    ///
+    /// ## 并发与截止
+    ///
+    /// 与扫描一样按 `[dcc.scan].concurrency` 有界并发，整轮受
+    /// `alarm_sync_timeout_ms` 截止。超时只放弃剩余项，不做任何标记变更。
+    async fn sync_alarms(
         items: &[ItemModel],
         enabled_ds_ids: &HashSet<i64>,
         now: u64,
@@ -894,33 +969,64 @@ impl DccCheckItemSvc {
         let now_i = i64::try_from(now).unwrap_or(i64::MAX);
         let scan = get_app_config()?.dcc.scan.clone();
         let concurrency = usize::try_from(scan.concurrency.max(1)).unwrap_or(4);
-        let deadline = Duration::from_millis(scan.alarm_renew_timeout_ms.max(100));
+        let deadline = Duration::from_millis(scan.alarm_sync_timeout_ms.max(100));
 
-        // 一条报警任务需要的全部信息都在这里，避免把 `&StateModel` 借进 spawn。
-        type AlarmJob = (
-            ItemModel,
-            CheckStatus,
-            String,
-            Option<String>,
-            i64,
-            Option<String>,
-            Option<String>,
-            StateActiveModel,
-        );
+        // 一条任务要的全部数据都在这里，避免把 `&StateModel` 借进 spawn。
+        #[derive(Clone, Copy)]
+        enum AlarmTask {
+            Report,
+            Close(AlarmCloseKind, &'static str),
+        }
+        struct AlarmJob {
+            item: ItemModel,
+            status: CheckStatus,
+            actual: String,
+            sample: Option<String>,
+            row_count: i64,
+            error: Option<String>,
+            ds_name: Option<String>,
+            state: StateActiveModel,
+            task: AlarmTask,
+        }
+
         let mut jobs: Vec<AlarmJob> = Vec::new();
         for state in states {
             let Some(status) = CheckStatus::from_i16(state.status) else {
                 continue;
             };
-            if !status.is_alarming() {
-                continue;
-            }
+            // 检查项已删除：报警的收口交给 `cleanup_orphan_states`（那里还剩
+            // item_id，可以由它推出事件码），这里只跳过。
             let Some(item) = item_map.get(&state.item_id) else {
                 continue;
             };
-            if !item.enabled || !enabled_ds_ids.contains(&item.datasource_id) {
+            let has_open_alert = state.alerted_status.is_some();
+            let alert_is_current = state.alerted_status == Some(state.status);
+            let inspected = item.enabled && enabled_ds_ids.contains(&item.datasource_id);
+
+            let task = if !inspected {
+                if !has_open_alert {
+                    continue;
+                }
+                // 停用检查项 / 停用数据源：巡检到此为止。报警必须显式收尾，
+                // 但不能写成「恢复」——数据可能还是坏的，只是没人再看它了。
+                let reason = if !item.enabled {
+                    "检查项已停用，巡检终止"
+                } else {
+                    "数据源已停用，巡检终止"
+                };
+                AlarmTask::Close(AlarmCloseKind::Stopped, reason)
+            } else if status.is_alarming() {
+                if alert_is_current {
+                    continue;
+                }
+                AlarmTask::Report
+            } else if has_open_alert {
+                // 数据恢复正常：这是唯一能产生「已恢复」的路径。
+                AlarmTask::Close(AlarmCloseKind::Recovered, "检查结果已恢复正常")
+            } else {
                 continue;
-            }
+            };
+
             let row_count = state
                 .actual_json
                 .as_deref()
@@ -931,19 +1037,17 @@ impl DccCheckItemSvc {
                 .actual_json
                 .clone()
                 .unwrap_or_else(|| "{}".to_string());
-            let sample = state.sample_json.clone();
-            let error_msg = state.error_msg.clone();
-            let active: StateActiveModel = state.into_active_model();
-            jobs.push((
-                (*item).clone(),
+            jobs.push(AlarmJob {
+                item: (*item).clone(),
                 status,
                 actual,
-                sample,
+                sample: state.sample_json.clone(),
                 row_count,
-                error_msg,
-                ds_names.get(&item.datasource_id).cloned(),
-                active,
-            ));
+                error: state.error_msg.clone(),
+                ds_name: ds_names.get(&item.datasource_id).cloned(),
+                state: state.into_active_model(),
+                task,
+            });
         }
 
         let mut tasks = JoinSet::new();
@@ -951,36 +1055,64 @@ impl DccCheckItemSvc {
             let mut next = 0usize;
             while next < jobs.len() || !tasks.is_empty() {
                 while tasks.len() < concurrency && next < jobs.len() {
-                    let (item, status, actual, sample, row_count, error, ds_name, active) =
-                        jobs[next].clone();
+                    let job = &jobs[next];
+                    let item = job.item.clone();
+                    let status = job.status;
+                    let actual = job.actual.clone();
+                    let sample = job.sample.clone();
+                    let row_count = job.row_count;
+                    let error = job.error.clone();
+                    let ds_name = job.ds_name.clone();
+                    let active = job.state.clone();
+                    let task = job.task;
                     next += 1;
                     tasks.spawn(async move {
-                        let result = DccAlarmUtils::send(
-                            &item,
-                            status,
-                            &actual,
-                            sample.as_deref(),
-                            row_count,
-                            error.as_deref(),
-                            ds_name.as_deref(),
-                        )
-                        .await;
-                        (item.code, active, result)
+                        let (is_report, result) = match task {
+                            AlarmTask::Report => (
+                                true,
+                                DccAlarmUtils::send(
+                                    &item,
+                                    status,
+                                    &actual,
+                                    sample.as_deref(),
+                                    row_count,
+                                    error.as_deref(),
+                                    ds_name.as_deref(),
+                                )
+                                .await,
+                            ),
+                            AlarmTask::Close(kind, reason) => (
+                                false,
+                                DccAlarmUtils::close(&item.event_code, kind, reason).await,
+                            ),
+                        };
+                        (item.code, status, active, is_report, result)
                     });
                 }
                 if let Some(joined) = tasks.join_next().await {
                     match joined {
-                        Ok((code, mut active, Ok(()))) => {
-                            active.last_alert_ms = Set(Some(now_i));
+                        Ok((code, status, mut active, is_report, Ok(()))) => {
+                            // 上报成功 → 记下「报警还挂着、报的是这个状态」；
+                            // 收尾成功 → 清掉这个标记，下一轮不会再重复上报结束。
+                            // `last_alert_ms` 是历史线索，收尾时保留不清：页面上
+                            // 「上次报警何时」不该在恢复的瞬间变成空。
+                            active.alerted_status = Set(if is_report {
+                                Some(status.value())
+                            } else {
+                                None
+                            });
+                            if is_report {
+                                active.last_alert_ms = Set(Some(now_i));
+                            }
                             active.updater_id = Set(SYS_OPERATOR_USER_ID as i64);
                             active.update_ms = Set(now_i);
                             active.update(db.as_ref()).await?;
                             let _ = code;
                         }
-                        Ok((code, _, Err(e))) => {
-                            warn!("检查项<{code}> 报警上报失败: {e:#}");
+                        Ok((code, _, _, _, Err(e))) => {
+                            warn!("检查项<{code}> 报警同步失败（下一轮重试）: {e:#}");
                         }
-                        Err(e) => warn!("报警续命任务异常: {e}"),
+                        Err(e) => warn!("报警同步任务异常: {e}"),
                     }
                 }
             }
@@ -993,7 +1125,7 @@ impl DccCheckItemSvc {
             Err(_) => {
                 tasks.abort_all();
                 warn!(
-                    "报警续命超过 {}ms，放弃剩余项；下一轮会按状态表重试",
+                    "报警同步超过 {}ms，放弃剩余项；下一轮会按状态表重试",
                     deadline.as_millis()
                 );
                 Ok(())
@@ -1005,16 +1137,56 @@ impl DccCheckItemSvc {
     ///
     /// 删除是硬删，生成的 CRUD 没有级联钩子；状态行留着会继续出现在概览和状态
     /// 列表里，看起来像「删了还在报警」。运行记录保留（那是历史证据），只删状态。
+    ///
+    /// 但删之前得先把那条报警收掉：检查项没了，就没有任何一轮扫描会再触及它，
+    /// 而策略 `auto_recover = false` 意味着报警中心不会替它销警。事件码按主键
+    /// 确定生成（`dcc.check.<ID>`），这是检查项被删后仅剩的一条线索，所以要在这里
+    /// 用掉它。收尾失败就保留状态行等下一轮，否则那条报警会永久挂着。
     async fn cleanup_orphan_states(
         db: &DatabaseConnection,
         items: &[ItemModel],
     ) -> anyhow::Result<()> {
         let ids: Vec<i64> = items.iter().map(|item| item.id).collect();
-        let mut delete = StateEntity::delete_many();
+        // 先找出孤儿状态行，再决定删不删：检查项已经删了，报警中心那边可能还挂着
+        // 一条报警，而它是**不会**被窗口收掉的（策略 `auto_recover = false`）。
+        // 事件码由主键确定性生成（`dcc.check.<ID>`），删掉的检查项只剩这一条线索，
+        // 所以收尾必须放在这里、在删状态行之前。
+        let mut query = StateEntity::find();
         if !ids.is_empty() {
-            delete = delete.filter(StateColumn::ItemId.is_not_in(ids));
+            query = query.filter(StateColumn::ItemId.is_not_in(ids));
         }
-        delete.exec(db).await.map_err(db_err)?;
+        let orphans = query.all(db).await.map_err(db_err)?;
+
+        let mut closed_ids: Vec<i64> = Vec::with_capacity(orphans.len());
+        for state in orphans {
+            if state.alerted_status.is_some() {
+                let event_code = DccAlarmUtils::event_code_of(state.item_id);
+                if let Err(e) = DccAlarmUtils::close(
+                    &event_code,
+                    AlarmCloseKind::Stopped,
+                    "检查项已删除，巡检终止",
+                )
+                .await
+                {
+                    // 收尾失败就先留着状态行，下一轮再试；直接删会让那条报警
+                    // 永远挂在那里，谁也说不清它为什么结束不了。
+                    warn!(
+                        "孤儿检查项 {} 的报警收尾失败，保留状态行下一轮重试: {e:#}",
+                        state.item_id
+                    );
+                    continue;
+                }
+            }
+            closed_ids.push(state.id);
+        }
+
+        if !closed_ids.is_empty() {
+            StateEntity::delete_many()
+                .filter(StateColumn::Id.is_in(closed_ids))
+                .exec(db)
+                .await
+                .map_err(db_err)?;
+        }
         Ok(())
     }
 
@@ -1055,6 +1227,42 @@ fn db_err(error: sea_orm::DbErr) -> SvcError {
 /// # 校验分组存在
 ///
 /// 分组 ID 由雪花生成，0 已被借去表示「未分组」，所以这里只处理非 0 值。
+/// 检查项名称的约束：它同时是报警中心与消息中心里的事件名称
+///
+/// 报警中心的策略名称有 `VARCHAR(50)` 与唯一键，而名称是我们推过去的，所以约束
+/// 必须在源头成立：不在这拦，问题会晚到报警中心才以「策略登记失败」的形式出现，
+/// 界面上的检查项看起来一切正常，只是报警永远发不出去。
+///
+/// 返回去掉首尾空白后的名称，保证写库的值和推给报警中心的值完全一致——差一个
+/// 空格，改名同步就会认为「名字变了」而反复改写策略。
+async fn ensure_item_name<C: ConnectionTrait>(
+    name: &str,
+    exclude_id: Option<i64>,
+    db: &C,
+) -> Result<String, SvcError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(invalid("检查项名称不能为空"));
+    }
+    // 按字符数算，不用字节数：50 个汉字在库里的 varchar(50) 是合法的。
+    if name.chars().count() > ALERT_NAME_MAX_CHARS {
+        return Err(invalid(format!(
+            "检查项名称不能超过 {ALERT_NAME_MAX_CHARS} 个字（它就是报警中心里的事件名称）"
+        )));
+    }
+    let mut query = ItemEntity::find().filter(ItemColumn::Name.eq(name));
+    if let Some(id) = exclude_id {
+        query = query.filter(ItemColumn::Id.ne(id));
+    }
+    if let Some(dup) = query.one(db).await.map_err(db_err)? {
+        return Err(invalid(format!(
+            "检查项名称「{name}」已被检查项 {} 使用：名称就是报警事件名称，不能重复",
+            dup.code
+        )));
+    }
+    Ok(name.to_string())
+}
+
 async fn ensure_check_group<C: ConnectionTrait>(group_id: u64, db: &C) -> Result<(), SvcError> {
     let exists = GroupEntity::find()
         .filter(GroupColumn::Id.eq(i64::try_from(group_id).unwrap_or(i64::MAX)))

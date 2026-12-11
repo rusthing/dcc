@@ -13,8 +13,8 @@ pub struct DccCheckItemDto {
     /// 报警事件码（服务端按检查项主键生成，编辑时锁定）
     /// @len 1..=50
     pub event_code: String,
-    /// 名称
-    /// @len 1..=100
+    /// 名称，同时就是报警中心与消息中心里的事件名称（全局唯一）
+    /// @len 1..=50
     pub name: String,
     /// 所属分组ID（空或 0 表示未分组；0 是界面清空分组时显式提交的哨兵值）
     pub group_id: Option<u64>,

@@ -32,14 +32,15 @@ const SCAN_LAST_ONLY_DEFAULT: bool = true;
 const SCAN_CONCURRENCY_DEFAULT: u32 = 4;
 /// 默认运行记录保留天数
 const SCAN_RETENTION_DAYS_DEFAULT: u32 = 7;
-/// 默认整轮报警续命的截止时间：报警中心卡住时不能把下一轮扫描一起拖住
-const ALARM_RENEW_TIMEOUT_MS_DEFAULT: u64 = 5_000;
+/// 默认整轮报警同步的截止时间：报警中心卡住时不能把下一轮扫描一起拖住
+const ALARM_SYNC_TIMEOUT_MS_DEFAULT: u64 = 5_000;
 
 /// 报警合并窗口默认值（毫秒）
 ///
-/// 必须大于扫描间隔：异常持续时每轮都会上报一次，窗口内合并成一条报警；恢复
-/// 后停止上报，窗口到期由报警中心的恢复任务自动销警。90s = 3 个扫描周期，
-/// 恢复时延上限 ≈ 90s + 60s（恢复任务粒度）。
+/// 只用于「同一检查项在窗口内的连续上报合并成一条报警」，**不再是恢复依据**：
+/// 策略登记为 `auto_recover = false`，窗口到期不会销警，恢复由本服务在数据
+/// 正常时显式上报。保留这段窗口是为了让「异常→执行失败」这类状态变化的重报
+/// 不至于在报警中心里刷出第二条报警。
 const ALARM_MERGE_WINDOW_MS_DEFAULT: u64 = 90_000;
 /// 报警重复提醒间隔默认值（毫秒）
 const ALARM_REPEAT_INTERVAL_MS_DEFAULT: u64 = 600_000;
@@ -112,9 +113,15 @@ pub struct ScanConfig {
     /// 运行记录保留天数
     #[serde(default = "scan_retention_days_default")]
     pub history_retention_days: u32,
-    /// 整轮报警续命的截止时间（毫秒）
-    #[serde(default = "alarm_renew_timeout_ms_default")]
-    pub alarm_renew_timeout_ms: u64,
+    /// 整轮报警同步（成立 / 恢复 / 终止）的截止时间（毫秒）
+    ///
+    /// 旧名 `alarm-renew-timeout-ms` 仍被接受：那时候每轮都要「续命」，现在只在
+    /// 状态迁移时上报，但截止时间这件事没变。
+    #[serde(
+        default = "alarm_sync_timeout_ms_default",
+        alias = "alarm-renew-timeout-ms"
+    )]
+    pub alarm_sync_timeout_ms: u64,
 }
 
 impl Default for ScanConfig {
@@ -125,13 +132,13 @@ impl Default for ScanConfig {
             executor: scan_executor_default(),
             concurrency: scan_concurrency_default(),
             history_retention_days: scan_retention_days_default(),
-            alarm_renew_timeout_ms: alarm_renew_timeout_ms_default(),
+            alarm_sync_timeout_ms: alarm_sync_timeout_ms_default(),
         }
     }
 }
 
-fn alarm_renew_timeout_ms_default() -> u64 {
-    ALARM_RENEW_TIMEOUT_MS_DEFAULT
+fn alarm_sync_timeout_ms_default() -> u64 {
+    ALARM_SYNC_TIMEOUT_MS_DEFAULT
 }
 
 fn scan_executor_code_default() -> String {

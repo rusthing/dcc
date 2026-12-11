@@ -578,8 +578,13 @@ export function CheckItemFormModal({
                 </Form.Item>
               </Col>
               <Col span={12}>
-                <Form.Item name="name" label="名称" rules={[{ required: true }]}>
-                  <Input maxLength={100} placeholder="如 订单状态为空" />
+                <Form.Item
+                  name="name"
+                  label="名称（报警事件名称）"
+                  rules={[{ required: true, message: '报警中心里的事件名称就用它，必须全局唯一' }]}
+                  extra="报警中心与消息中心看到的事件名称就是它：不超过 50 字，且不能与其它检查项重名。"
+                >
+                  <Input maxLength={50} placeholder="如 订单状态为空" />
                 </Form.Item>
               </Col>
             </Row>
@@ -594,7 +599,7 @@ export function CheckItemFormModal({
                   </Typography.Text>
                 </div>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  报警策略按这个码逐项配置「持续多久才报警」与「恢复粘性窗口」；保存后自动生成，不能修改。
+                  报警策略按这个码逐项配置「持续多久才报警」；报警只在数据恢复正常或巡检终止时结束，不按窗口到期销警。保存后自动生成，不能修改。
                 </Typography.Text>
               </div>
             )}

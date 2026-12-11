@@ -83,7 +83,7 @@ create table dcc_check_item (
    id                   INT8                 not null,
    code                 VARCHAR(50)          not null,
    event_code           VARCHAR(50)          not null,
-   name                 VARCHAR(100)         not null,
+   name                 VARCHAR(50)          not null,
    group_id             INT8,
    datasource_id        INT8                 not null,
    check_sql            TEXT                 not null,
@@ -105,6 +105,9 @@ create table dcc_check_item (
 
 comment on table dcc_check_item is
 '检查项：一条只读 SQL + 一种判据 + 一个周期';
+
+comment on column dcc_check_item.name is
+'检查项名称，同时就是报警中心与消息中心里的事件名称，因此全局唯一且不超过 50 字';
 
 comment on column dcc_check_item.event_code is
 '检查项独立的报警事件码，报警策略按它逐项配置；通知路由另由 alarm 策略的 msg_event_code 指定';
@@ -138,6 +141,7 @@ create table dcc_check_state (
    next_check_ms        INT8                 not null,
    breach_count         INT4                 not null,
    last_alert_ms        INT8,
+   alerted_status       INT2,
    recovered_ms         INT8,
    actual_json          TEXT,
    sample_json          TEXT,
@@ -154,6 +158,9 @@ comment on table dcc_check_state is
 
 comment on column dcc_check_state.status is
 '状态：0=正常，1=不符合预期，2=执行失败';
+
+comment on column dcc_check_state.alerted_status is
+'已上报报警对应的检查状态（0/1/2）：有值即表示报警中心还挂着一条未收尾的报警，收尾成功后清空';
 
 
 /*==============================================================*/

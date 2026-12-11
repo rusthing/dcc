@@ -4232,10 +4232,10 @@ DAT 1796894443</a:History>
 <a:Creator>张柏子</a:Creator>
 <a:ModificationDate>1795918430</a:ModificationDate>
 <a:Modifier>张柏子</a:Modifier>
-<a:Comment>检查项名称
-@len 1..=100</a:Comment>
-<a:DataType>VARCHAR(100)</a:DataType>
-<a:Length>100</a:Length>
+<a:Comment>检查项名称，同时就是报警中心与消息中心里的事件名称
+@len 1..=50</a:Comment>
+<a:DataType>VARCHAR(50)</a:DataType>
+<a:Length>50</a:Length>
 <a:Column.Mandatory>1</a:Column.Mandatory>
 <a:GlobalObjectID/>
 </o:Column>
@@ -4500,6 +4500,20 @@ DAT 1796894443</a:History>
 <o:Column Ref="o3117"/>
 </c:Key.Columns>
 </o:Key>
+<o:Key Id="o3122">
+<a:ObjectID>69593FED-0A52-40A6-B15F-6AC5D509B1B0</a:ObjectID>
+<a:Name>名称唯一</a:Name>
+<a:Code>name</a:Code>
+<a:CreationDate>1797000000</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1797000000</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>名称全局唯一：它就是报警中心与消息中心里的事件名称</a:Comment>
+<a:GlobalObjectID/>
+<c:Key.Columns>
+<o:Column Ref="o123"/>
+</c:Key.Columns>
+</o:Key>
 </c:Keys>
 <c:Indexes>
 <o:Index Id="o142">
@@ -4588,6 +4602,36 @@ DAT 1796894443</a:History>
 </c:Column>
 <c:Elements>
 <o:Column Ref="o3117"/>
+</c:Elements>
+</o:IndexColumn>
+</c:IndexColumns>
+</o:Index>
+<o:Index Id="o3123">
+<a:ObjectID>C6A7286A-4811-48C1-A307-F98ADD580E2A</a:ObjectID>
+<a:Name>AK_DCC_CHECK_ITEM_NAME</a:Name>
+<a:Code>AK_DCC_CHECK_ITEM_NAME</a:Code>
+<a:CreationDate>1797000000</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1797000000</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:GlobalObjectID/>
+<a:Unique>1</a:Unique>
+<c:LinkedObject>
+<o:Key Ref="o3122"/>
+</c:LinkedObject>
+<c:IndexColumns>
+<o:IndexColumn Id="o3124">
+<a:ObjectID>C40623FD-F006-4CCD-A710-C45FFF506962</a:ObjectID>
+<a:CreationDate>1797000000</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1797000000</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:GlobalObjectID/>
+<c:Column>
+<o:Column Ref="o123"/>
+</c:Column>
+<c:Elements>
+<o:Column Ref="o123"/>
 </c:Elements>
 </o:IndexColumn>
 </c:IndexColumns>
@@ -4778,9 +4822,23 @@ DAT 1796894443</a:History>
 <a:Creator>张柏子</a:Creator>
 <a:ModificationDate>1795918430</a:ModificationDate>
 <a:Modifier>张柏子</a:Modifier>
-<a:Comment>最后一次上报报警的时间（毫秒），用于续命</a:Comment>
+<a:Comment>最近一次上报报警成功的时间（毫秒），仅作排查线索</a:Comment>
 <a:DataType>INT8(8)</a:DataType>
 <a:Length>8</a:Length>
+<a:GlobalObjectID/>
+</o:Column>
+<o:Column Id="o3121">
+<a:ObjectID>ED3D05BC-BF63-48C1-B69D-F9A679E207E8</a:ObjectID>
+<a:Name>已上报状态</a:Name>
+<a:Code>alerted_status</a:Code>
+<a:CreationDate>1797000000</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1797000000</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>已上报报警对应的检查状态：有值即表示报警中心还挂着一条未收尾的报警，收尾成功后清空
+@enum CheckStatus</a:Comment>
+<a:DataType>INT2(2)</a:DataType>
+<a:Length>2</a:Length>
 <a:GlobalObjectID/>
 </o:Column>
 <o:Column Id="o160">

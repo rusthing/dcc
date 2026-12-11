@@ -1,30 +1,36 @@
 //! # 报警接入
 //!
 //! 检查中心不自己发通知：报警中心（alarm-svr）负责合并、级别、模板渲染，消息
-//! 中心负责投递。这里只做两件事：
+//! 中心负责投递。这里只做三件事：
 //!
-//! 1. **启动/写后登记**：事件来源 + **每条检查项一条事件策略**，只补不改
-//!    （模板、防抖与恢复粘性窗口都是运营在报警中心维护的数据）。策略的级别与
-//!    队列都留空，改由级别规则把每个级别接到对应队列，触发时再按检查项严重
-//!    程度把级别带上去；通知路由统一写 `msg_event_code = dcc.check.breach`，
-//!    消息中心不必逐项建消息；
-//! 2. **每轮上报**：异常持续期间，每轮用最新的扫描时刻重报一次——合并窗口内
-//!    合并成一条报警，这是「续命」；数据恢复后不再上报，合并窗口与粘性窗口
-//!    都到期才由报警中心自动销警。**恢复没有独立接口，也不需要**。
+//! 1. **启动/写后登记**：事件来源 + **每条检查项一条事件策略**，策略名就是检查项
+//!    名称（报警中心里看到的事件就是人认得出的检查项）。模板、防抖窗口等仍是
+//!    运营在报警中心维护的数据，登记只补不改；唯一会跟着改的是**名称**——
+//!    它由检查中心拥有，检查项改名后必须同步过来，否则两个系统各叫各的。
+//!    策略的级别与队列都留空，改由级别规则把每个级别接到对应队列；通知路由
+//!    统一写 `msg_event_code = dcc.check.breach`，消息中心不必逐项建消息；
+//! 2. **异常成立上报**（[`DccAlarmUtils::send`]）：只在异常**首次出现或状态
+//!    改变**时上报一次。持续异常不重复上报——策略的 `auto_recover = false`，
+//!    报警中心的窗口到期不会替它销警，报告自然一直挂着；
+//! 3. **结束上报**（[`DccAlarmUtils::close`]）：数据恢复 → `Recovered`；检查项
+//!    停用/删除、数据源停用 → `Stopped`。**这是唯一能让 dcc 报警结束的路径**，
+//!    没有「窗口到期」这条兜底——窗口只能说明没人再报了，不能说明数据正常。
 //!
-//! 为什么不主动调「恢复」：报警中心的 `alarm/alert/*` 动作是给人用的（确认/
-//! 忽略/处理），机器侧只有「上报事件」这一个入口；靠窗口到期销警是这套架构
-//! 里唯一不会制造假恢复语义的做法。
+//! 这条约束的代价是**宁可多挂一条报警**：扫描停了、进程挂了、网络断了，报警都
+//! 会一直挂在那里等人处理。这是有意的取舍——假恢复比迟恢复更难被发现。
 
 use crate::config::DccAlarmConfig;
 use crate::dic::{CheckSeverity, CheckStatus};
 use crate::mo::dcc_check_item::{Entity as ItemEntity, Model as ItemModel};
 use crate::utils::expect_utils::describe_expectation;
+use alarm_api::dic::AlarmCloseKind;
 use alarm_api::dto::{
-    AlarmAlertLevelQueryDto, AlarmEventPolicyAddDto, AlarmEventPolicyAddWithRulesDto,
-    AlarmEventPolicyQueryDto, AlarmEventSourceAddDto, AlarmEventSourceQueryDto,
-    AlarmEventTriggerDto, AlarmMessageQueueQueryDto, AlarmPolicyLevelRuleOverrideDto,
+    AlarmAlertCloseDto, AlarmAlertLevelQueryDto, AlarmEventPolicyAddDto,
+    AlarmEventPolicyAddWithRulesDto, AlarmEventPolicyModifyDto, AlarmEventPolicyQueryDto,
+    AlarmEventSourceAddDto, AlarmEventSourceQueryDto, AlarmEventTriggerDto,
+    AlarmMessageQueueQueryDto, AlarmPolicyLevelRuleOverrideDto,
 };
+use alarm_api::vo::AlarmEventPolicyVo;
 use alarm_api_client::{
     AlarmAlertLevelApiClient, AlarmEventPolicyApiClient, AlarmEventSourceApiClient,
     AlarmMessageQueueApiClient, get_alarm_api_client,
@@ -43,6 +49,12 @@ use wheel_rs::time_utils::now_ms;
 /// 报警侧逐检查项一个事件码（`dcc_check_item.event_code`），便于按项配置防抖与
 /// 恢复粘性；消息目标仍统一挂在这一条消息上，由策略的 `msg_event_code` 指过来。
 pub const BREACH_EVENT_CODE: &str = "dcc.check.breach";
+
+/// 报警事件名称允许的最大字符数
+///
+/// 报警中心 `alarm_event_policy.name` 是 `VARCHAR(50)` 且有唯一键。检查项名称
+/// 直接就是事件名称，所以这个上限同时也是检查项名称的上限。
+pub const ALERT_NAME_MAX_CHARS: usize = 50;
 
 /// 严重程度 → 报警级别 ID
 ///
@@ -66,7 +78,7 @@ impl DccAlarmUtils {
 
         // 四档严重程度共用一套模板与级别规则，区别只在级别（进而决定队列），
         // 不需要拆成四个事件编码；但每条检查项各自一个事件码，运营才能按项
-        // 配置「持续多久才报警」和「恢复粘性窗口」。
+        // 配置「持续多久才报警」。
         let mut level_ids = HashMap::with_capacity(CheckSeverity::ALL.len());
         let mut level_rules = Vec::with_capacity(CheckSeverity::ALL.len());
         let mut level_group_id = None;
@@ -108,7 +120,10 @@ impl DccAlarmUtils {
                 &client.event_policy,
                 PolicySpec {
                     event_code: item.event_code.clone(),
-                    name: item.event_code.clone(),
+                    // 报警中心看到的「事件」就是检查项本身：名称取检查项名称，
+                    // 不取事件码。事件码（dcc.check.<雪花ID>）是技术定位键，
+                    // 名称是人读的，两者各司其职。
+                    name: item.name.clone(),
                     title_template: "数据检查异常：{{checkName}}".to_string(),
                     content_template: BREACH_CONTENT_TEMPLATE.to_string(),
                     remark: Some(format!("数据检查：{}", truncate(&item.code, 40))),
@@ -132,9 +147,13 @@ impl DccAlarmUtils {
         Ok(())
     }
 
-    /// # 上报一次检查结果
+    /// # 上报一次「异常成立」
     ///
-    /// 只有 `Breached` / `Error` 会走到这里；`Normal` 不调用（停止上报就是恢复）。
+    /// 只在异常**首次出现或状态改变**时调用（见 `DccCheckItemSvc::sync_alarms`），
+    /// 持续异常不重复上报：策略的 `auto_recover = false`，报警中心不会按窗口
+    /// 到期销警，一条报上去的报警会一直挂着，直到本中心明确[end](Self::close)。
+    ///
+    /// `Normal` 走到这里没有意义（结束走 [`Self::close`]），直接跳过。
     ///
     /// ## 参数
     /// * `item` - 检查项（取 id/code/name/severity/silence_until_ms）
@@ -184,7 +203,8 @@ impl DccAlarmUtils {
         let dto = AlarmEventTriggerDto {
             event_code,
             business_id: u64::try_from(item.id).unwrap_or(0),
-            // 每轮新值：同一轮的重投才会被幂等键吞掉；持续异常靠合并窗口合并成一条
+            // 事件发生的时刻（这一轮的监测时间）：同一轮的重投才会被幂等键吞掉，
+            // 下一次状态变化才换新值。
             trigger_ms: now,
             labels: labels_of(
                 item,
@@ -218,6 +238,110 @@ impl DccAlarmUtils {
         }
         Ok(())
     }
+
+    /// # 上报「这条报警到此结束」
+    ///
+    /// 只有两种情况会调用：数据恢复（`Recovered`）、巡检终止（`Stopped`）。
+    /// 两者的区别必须保留——「恢复」是在说条件已经正常，「终止」是在说没人再
+    /// 看它了；写反了，事后就分不清一条报警到底是修好了还是被放弃了。
+    ///
+    /// ## 幂等
+    ///
+    /// 报警中心按事件码找活跃报警，找不到也算成功。所以调用方只要「状态还是
+    /// 收尾态」就每轮重试，不必自己记报过没有；失败时保留
+    /// `dcc_check_state.alerted_status`，下一轮会再来。
+    ///
+    /// ## 为什么不按指纹收口
+    ///
+    /// 报警中心存的 `finger_print` 是 `sha256("checkCode=<检查项编码>")`，不是
+    /// 检查项编码本身。往这儿塞 `item.code` 根本匹配不上，而收不到报警时接口
+    /// 又按幂等返回成功——标记会被清掉，报警却还挂着，正好是最难查的那种错。
+    ///
+    /// 好在不需要指纹：每条检查项有自己的事件码（`dcc.check.<检查项ID>`），
+    /// 一个事件码下最多一条活跃报警，按事件码整体收口就是精确的。
+    ///
+    /// ## 参数
+    /// * `event_code` - 检查项的事件码（`dcc.check.<检查项ID>`）
+    /// * `kind` - 结束类别
+    /// * `remark` - 写进 `end_remark` 的说明
+    pub async fn close(event_code: &str, kind: AlarmCloseKind, remark: &str) -> anyhow::Result<()> {
+        let Ok(client) = get_alarm_api_client() else {
+            return Ok(());
+        };
+        let dto = AlarmAlertCloseDto {
+            event_code: event_code.to_string(),
+            finger_print: None,
+            close_kind: kind,
+            close_ms: now_ms(),
+            remark: Some(remark.to_string()),
+            region_id: None,
+        };
+        let ro = client.alert.close(&dto, SYS_OPERATOR_USER_ID).await?;
+        if ro.is_ok() {
+            info!(
+                "数据检查报警已结束: event_code={}, kind={}, remark={}, alert_id={:?}",
+                event_code,
+                kind.as_ref(),
+                remark,
+                ro.extra.as_ref().map(|vo| vo.id.0)
+            );
+        } else {
+            warn!(
+                "数据检查报警结束被报警中心拒绝: event_code={}, kind={}, ro={ro:?}",
+                event_code,
+                kind.as_ref()
+            );
+        }
+        Ok(())
+    }
+
+    /// # 确认事件名称在报警中心没被别的策略占用
+    ///
+    /// 本地能保证检查项之间不重名（唯一索引），但报警中心的事件名称是**全局**
+    /// 唯一——别的系统（比如拨测、SOS）可能已经占了同一个名字。那种情况下策略
+    /// 登记会失败，界面上却什么都看不出来，只有报警永远发不出去。
+    ///
+    /// 所以写检查项时就先问一句。查询失败（报警中心不可用）只记日志放行：
+    /// 报警中心挂了不该连带把检查项的编辑也锁死。
+    pub async fn ensure_name_available(name: &str, own_event_code: &str) -> anyhow::Result<()> {
+        let Ok(client) = get_alarm_api_client() else {
+            return Ok(());
+        };
+        let query = AlarmEventPolicyQueryDto {
+            name: Some(name.to_string()),
+            ..Default::default()
+        };
+        let existing = match client
+            .event_policy
+            .get_by_query_dto(&query, SYS_OPERATOR_USER_ID)
+            .await
+        {
+            Ok(ro) => ro.extra,
+            Err(e) => {
+                warn!("查询报警事件名称「{name}」占用情况失败，跳过检查: {e:?}");
+                return Ok(());
+            }
+        };
+        match existing {
+            Some(vo) if vo.event_code != own_event_code => anyhow::bail!(
+                "报警中心已存在同名事件「{name}」（事件码 {}），事件名称必须全局唯一",
+                vo.event_code
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    /// # 检查项的事件码
+    ///
+    /// 与 [`crate::svc::DccCheckItemSvc`] 新增时写入的值必须一致：事件码绑定
+    /// 检查项主键，检查项被删掉之后只剩「ID → 事件码」这一条确定性推导能把
+    /// 它的报警收口，所以只能有一处定义。
+    ///
+    /// 接受任意可打印的整数：新增时拿到的是 `u64` 主键，状态表里存的是 `i64`，
+    /// 两者的十进制写法相同，所以不必在调用处来回转换。
+    pub fn event_code_of(item_id: impl std::fmt::Display) -> String {
+        format!("dcc.check.{item_id}")
+    }
 }
 
 /// 数据检查异常的内容模板
@@ -226,7 +350,7 @@ impl DccAlarmUtils {
 /// 时把 SQL 报错/连接失败/超时原因填在 `errorMsg` 里。
 const BREACH_CONTENT_TEMPLATE: &str = "检查项 {{checkName}}（{{checkCode}}）在数据源 {{datasourceName}} 上{{statusName}}：\
 期望 {{expected}}，实际 {{actual}}，结果行数 {{rowCount}}；样本 {{sample}}；执行错误 {{errorMsg:default(无)}}。\
-恢复后本期报警自动结束（合并窗口到期销警）。";
+数据恢复后由检查中心上报结束；策略不按窗口到期恢复，报警不会因为不再上报而自动销警。";
 
 /// 一条事件策略的静态部分
 struct PolicySpec {
@@ -365,10 +489,14 @@ async fn query_message_queue(
     Ok(ro.extra.map(|vo| vo.id.0))
 }
 
-/// # 登记一条「级别规则路由」事件策略（已存在则跳过）
+/// # 登记一条「级别规则路由」事件策略（已存在则只同步名称）
 ///
 /// **只补不改**：模板、窗口、提醒间隔、启用状态都是运营在报警中心维护的数据，
 /// 服务重启不应该把它们覆盖回默认值。
+///
+/// **唯一的例外是名称**：事件名称由检查中心拥有（它就是检查项名称），检查项
+/// 改名后不跟着改，报警中心里的事件名就会和实际检查项对不上。这只同步这一个
+/// 字段，其余配置一律不碰。
 ///
 /// 策略的级别与队列都留空，级别由上报方给、队列由 `level_rules` 逐级决定。
 /// 策略与规则必须一次提交——报警中心要求规则恰好覆盖分组下的全部级别，分两步
@@ -381,11 +509,12 @@ async fn register_event_policy_with_rules(
     level_group_id: u64,
     level_rules: Vec<AlarmPolicyLevelRuleOverrideDto>,
 ) -> anyhow::Result<()> {
-    if find_policy(api_client, &spec.event_code, &spec.name)
-        .await?
-        .is_some()
-    {
-        info!("事件策略已登记，跳过: {}", spec.event_code);
+    if let Some(existing) = find_policy(api_client, &spec.event_code).await? {
+        if existing.name == spec.name {
+            info!("事件策略已登记，跳过: {}", spec.event_code);
+            return Ok(());
+        }
+        sync_policy_name(api_client, &existing, &spec.name).await?;
         return Ok(());
     }
 
@@ -404,13 +533,19 @@ async fn register_event_policy_with_rules(
         merge_window_ms: Some(Some(U64(config.merge_window_ms))),
         debounce_count: Some(Some(U64(0))),
         debounce_window_ms: Some(None),
-        // 时间防抖与恢复粘性窗口留给运营在报警中心按项配置，登记时不写死。
+        // 时间防抖留给运营在报警中心按项配置，登记时不写死。
         debounce_ms: Some(None),
+        // 恢复粘性窗口对这套策略没有意义：恢复只认本中心的结束上报，见
+        // `DccAlarmUtils::close`，所以不写 hold_ms。
         hold_ms: Some(None),
-        // 报警事件码逐项不同，但消息目标统一挂在 dcc.check.breach 上。
+        // 报警事件码逐项不同，消息配置默认全挂在 dcc.check.breach 上：同一条消息
+        // 下用目标「生效条件」（match_labels 命中 policyCode / alertLevelId）就能按
+        // 检查项、按级别分流，不必逐项建消息记录。这里是**默认值**——运营在报警
+        // 中心把某项改指到自己的消息记录后，本服务的「只补不改」不会再覆盖它。
         msg_event_code: Some(Some(BREACH_EVENT_CODE.to_string())),
-        // 恢复靠窗口到期，必须开启自动恢复
-        auto_recover: Some(true),
+        // 关键：不允许报警中心按窗口到期销警。窗口只能说明「没人再报了」，
+        // 不能说明数据正常了；恢复必须由本中心在数据真的正常时显式上报。
+        auto_recover: Some(false),
         remark: Some(spec.remark.clone()),
         enabled: Some(true),
         _current_user_id: U64(SYS_OPERATOR_USER_ID),
@@ -432,6 +567,38 @@ async fn register_event_policy_with_rules(
         }
         Ok(ro) => anyhow::bail!("事件策略 {} 登记失败: {ro:?}", spec.event_code),
         Err(e) => anyhow::bail!("事件策略 {} 登记失败: {e:?}", spec.event_code),
+    }
+}
+
+/// # 把报警中心的事件名称同步成检查项名称
+///
+/// 只改 `name` 一个字段：模板、窗口、启用状态都是运营数据，不能被动。
+async fn sync_policy_name(
+    api_client: &AlarmEventPolicyApiClient,
+    existing: &AlarmEventPolicyVo,
+    name: &str,
+) -> anyhow::Result<()> {
+    let modify = AlarmEventPolicyModifyDto {
+        id: Some(U64(existing.id.0)),
+        name: Some(name.to_string()),
+        _current_user_id: U64(SYS_OPERATOR_USER_ID),
+        ..Default::default()
+    };
+    match api_client.modify(&modify).await {
+        Ok(ro) if ro.is_ok() => {
+            info!(
+                "事件策略名称已同步为检查项名称: event_code={}, {} -> {}",
+                existing.event_code, existing.name, name
+            );
+            Ok(())
+        }
+        Ok(ro) => anyhow::bail!(
+            "事件策略 {} 改名失败（{} -> {}）: {ro:?}",
+            existing.event_code,
+            existing.name,
+            name
+        ),
+        Err(e) => anyhow::bail!("事件策略 {} 改名失败: {e:?}", existing.event_code),
     }
 }
 
@@ -470,12 +637,15 @@ async fn find_event_source(
     Ok(ro.extra.map(|vo| vo.id.0))
 }
 
-/// # 按事件编码查策略，查不到再按名称查
+/// # 按事件编码查策略
+///
+/// **只按编码查**，不按名称兜底：事件码是检查中心生成并锁定的（`dcc.check.<主键>`），
+/// 名称是随检查项改动的展示字段。按名称兜底会在「改名后旧名字已被别的检查项
+/// 占用」这类情况下认错策略，把它当成自己已登记的那条。
 async fn find_policy(
     api_client: &AlarmEventPolicyApiClient,
     event_code: &str,
-    name: &str,
-) -> anyhow::Result<Option<u64>> {
+) -> anyhow::Result<Option<AlarmEventPolicyVo>> {
     let ro = api_client
         .get_by_query_dto(
             &AlarmEventPolicyQueryDto {
@@ -486,19 +656,5 @@ async fn find_policy(
         )
         .await
         .map_err(|e| anyhow::anyhow!("查询事件策略 {event_code} 失败: {e:?}"))?;
-    if let Some(vo) = ro.extra {
-        return Ok(Some(vo.id.0));
-    }
-
-    let ro = api_client
-        .get_by_query_dto(
-            &AlarmEventPolicyQueryDto {
-                name: Some(name.to_string()),
-                ..Default::default()
-            },
-            SYS_OPERATOR_USER_ID,
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!("按名称查询事件策略 {name} 失败: {e:?}"))?;
-    Ok(ro.extra.map(|vo| vo.id.0))
+    Ok(ro.extra)
 }

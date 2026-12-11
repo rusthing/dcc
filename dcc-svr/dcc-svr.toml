@@ -14,8 +14,8 @@ svc-name = "jobx-svr"
 
 # 报警中心：检查结果异常/执行失败的接收方
 #
-# `timeout` 必须配：不配就是「永不超时」。报警中心卡住会让本轮续命一直等下去，
-# 后面的检查项跟着停摆。800ms 对一次 trigger 足够宽裕。
+# `timeout` 必须配：不配就是「永不超时」。报警中心卡住会让本轮上报一直等下去，
+# 后面的检查项跟着停摆。800ms 对一次 trigger / close 足够宽裕。
 [api.alarm]
 type = "MicroSvc"
 svc-name = "alarm-svr"
@@ -36,9 +36,9 @@ base-url = "http://consul:8500"
 # 扫描任务：tick 只决定「多久复盘一次到点检查项」，不是检查项自身的周期
 [dcc.scan]
 #executor-code = "dcc.scan"
-#concurrency = 4                  # 单轮并发执行/报警续命的上限
+#concurrency = 4                  # 单轮并发执行 / 报警同步的上限
 #history-retention-days = 7       # 运行记录保留天数
-#alarm-renew-timeout-ms = 5000    # 整轮续命的截止时间，超时放弃剩余项并告警
+#alarm-sync-timeout-ms = 5000     # 整轮报警同步的截止时间，超时放弃剩余项并告警
 
 # 计划级配置；整段不写就用默认（表头留空会触发必填字段校验，所以连表头一起注释）
 #[dcc.scan.job]

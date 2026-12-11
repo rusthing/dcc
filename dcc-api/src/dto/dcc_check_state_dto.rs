@@ -25,9 +25,12 @@ pub struct DccCheckStateDto {
     pub next_check_ms: u64,
     /// 连续异常轮次
     pub breach_count: i32,
-    /// 最近一次上报报警的时间（毫秒）
+    /// 最近一次上报报警成功的时间（毫秒，历史线索，收尾后仍保留）
     /// @unit ms
     pub last_alert_ms: Option<u64>,
+    /// 已上报报警对应的检查状态：有值即表示报警中心还挂着一条该检查项的未收尾
+    /// 报警，收尾成功后清空。由扫描流程维护，界面只读
+    pub alerted_status: Option<i16>,
     /// 最近一次恢复时间（毫秒，本地记录，不等报警中心窗口）
     /// @unit ms
     pub recovered_ms: Option<u64>,

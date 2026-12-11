@@ -20,8 +20,10 @@ pub struct DccCheckStateVo {
     pub next_check_ms: u64,
     /// 连续异常轮次
     pub breach_count: i32,
-    /// 最近一次上报报警时间（毫秒）
+    /// 最近一次上报报警成功的时间（毫秒，历史线索，收尾后仍保留）
     pub last_alert_ms: Option<u64>,
+    /// 已上报报警对应的检查状态：有值即表示报警中心还挂着一条未收尾的报警
+    pub alerted_status: Option<i16>,
     /// 最近一次恢复时间（毫秒）
     pub recovered_ms: Option<u64>,
     /// 最近一次实际值（JSON 文本）
