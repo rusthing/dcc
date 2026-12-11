@@ -227,25 +227,14 @@ impl DatasourcePool {
                     }
                 }
                 DatasourcePool::MySql(pool) => {
+                    // MySQL/MariaDB/Doris 一律直连查询，不开显式事务：Doris 会把
+                    // `SET TRANSACTION READ ONLY`/`BEGIN` 当成会话事务，之后任何
+                    // SELECT 都报「only insert, update, delete ... is acceptable」，
+                    // 且事务状态会留在连接上污染整个池。只读由 sql_guard 保证。
                     let mut conn = pool.acquire().await?;
-                    let _ = conn.execute("SET TRANSACTION READ ONLY").await;
-                    let begin_result = conn.begin().await;
-                    let mut tx = match begin_result {
-                        Ok(tx) => tx,
-                        Err(_) => {
-                            // Doris 等库可能不支持显式事务；换一条连接直接查询，
-                            // SQL 只读已由 sql_guard 保证
-                            let mut fallback = pool.acquire().await?;
-                            let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-                                .fetch_all(&mut *fallback)
-                                .await?;
-                            return Ok(rows.into_iter().map(DsRow::from).collect());
-                        }
-                    };
                     let rows = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-                        .fetch_all(&mut *tx)
+                        .fetch_all(&mut *conn)
                         .await?;
-                    tx.commit().await?;
                     Ok(rows.into_iter().map(DsRow::from).collect())
                 }
             }
