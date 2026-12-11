@@ -111,10 +111,7 @@ impl DccAlarmUtils {
                     name: item.event_code.clone(),
                     title_template: "数据检查异常：{{checkName}}".to_string(),
                     content_template: BREACH_CONTENT_TEMPLATE.to_string(),
-                    remark: Some(format!(
-                        "数据检查项 {}：异常与执行失败共用本事件，按严重程度分四档级别，队列按级别规则路由",
-                        item.code
-                    )),
+                    remark: Some(format!("数据检查：{}", truncate(&item.code, 40))),
                 },
                 config,
                 event_source_id,
