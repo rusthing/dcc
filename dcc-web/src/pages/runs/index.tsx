@@ -4,7 +4,7 @@
  * 只读：每次真正执行 SQL 落一条。试跑不落库，所以这里看不到试跑记录。
  */
 
-import { Alert, Card, Descriptions, Select, Space, Tag, Typography } from 'antd';
+import { Alert, Card, Descriptions, Select, Space, Tag, Typography } from '@/components/ui/compat';
 import { useEffect, useState } from 'react';
 import { checkItemApi } from '../../api/check-item';
 import { checkRunApi } from '../../api/check-run';
@@ -21,6 +21,7 @@ export default function RunPage() {
   const [items, setItems] = useState<DccCheckItemVo[]>([]);
   const [itemId, setItemId] = useState<string | undefined>();
   const [status, setStatus] = useState<CheckStatus | undefined>();
+  const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
 
   useEffect(() => {
     checkItemApi.list().then(setItems).catch(() => setItems([]));
@@ -35,7 +36,7 @@ export default function RunPage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
     <Card
-      className="dcc-card"
+      className="dcc-card dcc-fill-card"
       style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
       styles={{ body: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } }}
     >
@@ -93,6 +94,8 @@ export default function RunPage() {
           },
         }}
         expandable={{
+          expandedRowKeys: expandedKeys,
+          onExpandedRowsChange: (keys) => setExpandedKeys(keys.map(String)),
           expandedRowRender: (record) => (
             <Descriptions column={1} size="small" bordered>
               <Descriptions.Item label="实测值"><JsonView text={record.actualJson} /></Descriptions.Item>

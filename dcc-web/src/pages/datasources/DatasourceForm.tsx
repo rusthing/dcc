@@ -8,9 +8,9 @@
  * 统一在列表的「状态」列切换。
  */
 
-import { Alert, Button, Col, Form, Input, InputNumber, Row, Segmented, Select } from 'antd';
+import { Alert, Button, Col, Form, Input, InputNumber, Row, Segmented, Select } from '@/components/ui/compat';
 import { useEffect, useState } from 'react';
-import { Modal } from '../../lib/federated-overlay';
+import { Modal } from '@/components/ui/compat';
 import type {
   DccDatasourceInput,
   DccDatasourceModifyInput,

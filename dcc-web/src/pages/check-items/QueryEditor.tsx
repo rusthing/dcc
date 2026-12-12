@@ -6,24 +6,8 @@
  * 实际执行内容。查询校验、方言生成和保守回填全部复用 queryModel.ts。
  */
 
-import {
-  CheckOutlined,
-  DeleteOutlined,
-  PlusOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons';
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Input,
-  InputNumber,
-  Popconfirm,
-  Segmented,
-  Select,
-  Tag,
-  Typography,
-} from 'antd';
+import { Plus, RefreshCw, Check, Trash2 } from 'lucide-react';
+import { Alert, Button, Checkbox, Input, InputNumber, Popconfirm, Segmented, Select, Tag, Typography } from '@/components/ui/compat';
 import {
   forwardRef,
   useEffect,
@@ -33,6 +17,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { QuerySelect } from './QuerySelect';
 import { datasourceApi } from '../../api/datasource';
 import type { DccColumnSchemaVo, DccDatasourceVo, DccTableSchemaVo } from '../../api/types';
 import {
@@ -57,7 +42,10 @@ import {
   type SortDirection,
   type TimeFormat,
   type TimeStorage,
+  type TableSpec,
   type ValueType,
+  inferSourceOutputColumns,
+  validateSourceSql,
 } from './queryModel';
 
 export interface QueryEditorApplyPayload {
@@ -115,12 +103,25 @@ interface TableContext {
   alias: string;
   name: string;
   schema?: string;
+  comment?: string | null;
+  source?: 'table' | 'sql';
   columns: DccColumnSchemaVo[];
 }
 
 interface TableOption {
   value: string;
   label: string;
+  [key: string]: unknown;
+}
+
+function normalizeComment(comment: string | null | undefined): string {
+  return comment?.trim() ?? '';
+}
+
+/** 原生 select 不支持富文本选项，把备注作为可选文本的一部分，确保实际可见。 */
+function withComment(label: string, comment: string | null | undefined): string {
+  const normalized = normalizeComment(comment);
+  return normalized ? `${label}｜${normalized}` : label;
 }
 
 const OPERATOR_OPTIONS: { value: FilterOperator; label: string }[] = [
@@ -433,12 +434,16 @@ function buildFieldGroups(tables: TableContext[], extraRefs: ColumnRef[] = []) {
       names.add(ref.column);
       columns.push({ name: ref.column, dataType: '当前引用（schema 未返回）' });
     }
+    const tableLabel = `${table.alias} · ${table.schema ? `${table.schema}.` : ''}${table.name || '未选择表'}`;
     return {
-      label: `${table.alias} · ${table.schema ? `${table.schema}.` : ''}${table.name || '未选择表'}`,
-      options: columns.map((column) => ({
-        value: refKey({ table: table.alias, column: column.name }),
-        label: `${table.alias}.${column.name}${column.dataType ? ` · ${column.dataType}` : ''}`,
-      })),
+      label: withComment(tableLabel, table.comment),
+      options: columns.map((column) => {
+        const label = `${table.alias}.${column.name}${column.dataType ? ` · ${column.dataType}` : ''}`;
+        return {
+          value: refKey({ table: table.alias, column: column.name }),
+          label: withComment(label, column.comment),
+        };
+      }),
     };
   });
 
@@ -470,18 +475,20 @@ function FieldSelect(props: {
 }) {
   const groups = buildFieldGroups(props.tables, props.value ? [props.value] : []);
   return (
-    <Select
-      showSearch
+    <QuerySelect
       allowClear={props.allowClear}
       disabled={props.disabled}
       className={`dcc-qe-field-select${props.className ? ` ${props.className}` : ''}`}
       value={refKey(props.value) || undefined}
-      placeholder={props.placeholder ?? '选择字段（带表别名）'}
-      optionFilterProp="label"
-      options={groups}
-      notFoundContent="暂无可选字段，请刷新表结构或改用手写 SQL"
-      onChange={(raw?: string) => {
-        if (!raw) {
+      placeholder={props.placeholder ?? '搜索并选择字段（带表别名）'}
+      emptyText="暂无可选字段；SQL 数据集请先确认输出列，普通表请刷新表结构"
+      options={groups.flatMap((group) => group.options.map((option) => ({
+        value: option.value,
+        label: option.label,
+        group: group.label,
+      })))}
+      onChange={(raw) => {
+        if (typeof raw !== 'string' || !raw) {
           props.onChange(null);
           return;
         }
@@ -501,25 +508,103 @@ function FieldMultiSelect(props: {
   const groups = buildFieldGroups(props.tables, props.value);
   const values = props.value.map(refKey).filter(Boolean);
   return (
-    <Select
-      mode="multiple"
-      showSearch
+    <QuerySelect
+      multiple
       allowClear
       disabled={props.disabled}
       className="dcc-qe-field-select dcc-qe-field-multi"
       value={values}
-      placeholder="留空表示 SELECT *；也可选择多个返回列"
-      optionFilterProp="label"
-      maxTagCount="responsive"
-      options={groups}
-      notFoundContent="暂无可选字段，请刷新表结构或改用手写 SQL"
-      onChange={(rawValues: string[]) => {
+      placeholder="留空表示 SELECT *；可搜索并选择多个返回列"
+      emptyText="暂无可选字段；SQL 数据集请先确认输出列"
+      options={groups.flatMap((group) => group.options.map((option) => ({
+        value: option.value,
+        label: option.label,
+        group: group.label,
+      })))}
+      onChange={(rawValues) => {
+        if (!Array.isArray(rawValues)) return;
         const refs = rawValues
           .map((raw) => decodeRefKey(raw))
           .filter((ref): ref is ColumnRef => ref !== null);
         props.onChange(refs);
       }}
     />
+  );
+}
+
+function SqlDatasetEditor(props: {
+  table: TableSpec;
+  dialect: 0 | 1 | 2 | 3;
+  onChange: (patch: Partial<TableSpec>) => void;
+}) {
+  const columns = props.table.outputColumns ?? [];
+  const [newColumn, setNewColumn] = useState('');
+  const sourceError = validateSourceSql(props.table.sourceSql);
+  const addColumn = () => {
+    const name = newColumn.trim();
+    if (!name) return;
+    if (columns.includes(name)) {
+      setNewColumn('');
+      return;
+    }
+    props.onChange({ outputColumns: [...columns, name] });
+    setNewColumn('');
+  };
+  return (
+    <div className="dcc-qe-dataset">
+      <label className="dcc-qe-field-block">
+        <Typography.Text>原始 SQL（作为外层查询的数据集，内部逻辑不拆解）</Typography.Text>
+        <Input.TextArea
+          value={props.table.sourceSql ?? ''}
+          rows={5}
+          spellCheck={false}
+          className="dcc-sql dcc-qe-dataset-sql"
+          onChange={(event) => props.onChange({ sourceSql: event.target.value })}
+        />
+      </label>
+      {sourceError && <Typography.Text type="danger">{sourceError}</Typography.Text>}
+      <div className="dcc-qe-dataset-columns">
+        <div className="dcc-qe-dataset-columns-head">
+          <Typography.Text strong>外层可引用的输出列</Typography.Text>
+          <Typography.Text type="secondary">
+            请按原 SQL 的实际结果列名填写；别名需与数据库返回一致。
+          </Typography.Text>
+        </div>
+        <div className="dcc-qe-dataset-column-list">
+          {columns.map((column, index) => (
+            <span className="dcc-qe-dataset-column" key={`${column}-${index}`}>
+              <Tag>{props.table.alias || 't0'}.{column}</Tag>
+              <Button
+                size="small"
+                type="text"
+                danger
+                icon={<Trash2 />}
+                aria-label={`删除输出列 ${column}`}
+                onClick={() => props.onChange({ outputColumns: columns.filter((_, i) => i !== index) })}
+              />
+            </span>
+          ))}
+          {columns.length === 0 && <Typography.Text type="warning">尚未声明输出列，外层字段无法选择。</Typography.Text>}
+        </div>
+        <div className="dcc-qe-dataset-add-column">
+          <Input
+            value={newColumn}
+            placeholder="输入实际输出列名，例如 DEVICE_NAME"
+            onPressEnter={addColumn}
+            onChange={(event) => setNewColumn(event.target.value)}
+          />
+          <Button size="small" icon={<Plus />} disabled={!newColumn.trim()} onClick={addColumn}>添加输出列</Button>
+          <Button
+            size="small"
+            onClick={() => props.onChange({
+              outputColumns: inferSourceOutputColumns(props.table.sourceSql ?? '', props.dialect),
+            })}
+          >
+            重新识别显式别名
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -764,7 +849,7 @@ function ConditionRow(props: {
           okButtonProps={{ danger: true }}
           onConfirm={props.onRemove}
         >
-          <Button type="text" danger icon={<DeleteOutlined />} aria-label="删除条件" />
+          <Button type="text" danger icon={<Trash2 />} aria-label="删除条件" />
         </Popconfirm>
       </div>
       {conditionErrors.length > 0 && (
@@ -850,7 +935,7 @@ function ConditionGroupEditor(props: {
             okButtonProps={{ danger: true }}
             onConfirm={props.onRemove}
           >
-            <Button size="small" type="text" danger icon={<DeleteOutlined />}>
+            <Button size="small" type="text" danger icon={<Trash2 />}>
               删除组
             </Button>
           </Popconfirm>
@@ -889,16 +974,16 @@ function ConditionGroupEditor(props: {
       </div>
 
       <div className="dcc-qe-group-actions">
-        <Button size="small" type="dashed" icon={<PlusOutlined />} onClick={addCondition}>
+        <Button size="small" type="dashed" icon={<Plus />} onClick={addCondition}>
           添加条件
         </Button>
         {canAddSubgroup ? (
-          <Button size="small" type="dashed" icon={<PlusOutlined />} onClick={addSubgroup}>
+          <Button size="small" type="dashed" icon={<Plus />} onClick={addSubgroup}>
             添加条件组
           </Button>
         ) : (
           <span title="最多支持两层条件组">
-            <Button size="small" type="dashed" icon={<PlusOutlined />} disabled>
+            <Button size="small" type="dashed" icon={<Plus />} disabled>
               添加条件组
             </Button>
           </span>
@@ -939,10 +1024,8 @@ function JoinEditor(props: {
     join.name &&
     !options.some((option) => option.value === currentTableKey)
   ) {
-    options.unshift({
-      value: currentTableKey,
-      label: `${join.schema ? `${join.schema}.` : ''}${join.name}（当前配置，schema 未返回）`,
-    });
+    const label = `${join.schema ? `${join.schema}.` : ''}${join.name}（当前配置，schema 未返回）`;
+    options.unshift({ value: currentTableKey, label });
   }
 
   const updateKey = (keyIndex: number, side: 'left' | 'right', ref: ColumnRef | null) => {
@@ -984,14 +1067,14 @@ function JoinEditor(props: {
           ]}
           onChange={(type: JoinSpec['type']) => props.onChange({ type })}
         />
-        <Select
-          showSearch
+        <QuerySelect
           className="dcc-qe-join-table"
           value={currentTableKey || undefined}
-          placeholder="选择要关联的表"
-          optionFilterProp="label"
+          placeholder="搜索要关联的表"
           options={options}
-          onChange={props.onTableChange}
+          onChange={(key) => {
+            if (typeof key === 'string' && key) props.onTableChange(key);
+          }}
         />
         <Tag className="dcc-qe-alias-tag">别名 {alias}</Tag>
         <span className="dcc-qe-flex-spacer" />
@@ -1003,7 +1086,7 @@ function JoinEditor(props: {
           okButtonProps={{ danger: true }}
           onConfirm={props.onRemove}
         >
-          <Button type="text" danger icon={<DeleteOutlined />} aria-label={`删除 JOIN ${index + 1}`} />
+          <Button type="text" danger icon={<Trash2 />} aria-label={`删除 JOIN ${index + 1}`} />
         </Popconfirm>
       </div>
 
@@ -1029,7 +1112,7 @@ function JoinEditor(props: {
                 <Button
                   type="text"
                   danger
-                  icon={<DeleteOutlined />}
+                  icon={<Trash2 />}
                   aria-label={`删除第 ${keyIndex + 1} 个 ON 条件`}
                   onClick={() => removeKey(keyIndex)}
                 />
@@ -1040,7 +1123,7 @@ function JoinEditor(props: {
             <Typography.Text type="danger">至少添加一个等值 ON 条件，不允许无 ON 的 JOIN。</Typography.Text>
           )}
           <div>
-            <Button size="small" type="dashed" icon={<PlusOutlined />} onClick={addKey}>
+            <Button size="small" type="dashed" icon={<Plus />} onClick={addKey}>
               添加 ON 等值条件
             </Button>
           </div>
@@ -1321,7 +1404,14 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
     const result = createDefaultQuery(expectKind, dialect).result;
     setDraft((current) => ({
       ...current,
-      query: { ...current.query, expectKind, result },
+      query: {
+        ...current.query,
+        expectKind,
+        result,
+        keepSourceProjection: expectKind === 0 && current.query.mainTable.source === 'sql'
+          ? current.query.keepSourceProjection
+          : false,
+      },
     }));
     setDraftDirty(true);
   }, [expectKind, dialect]);
@@ -1375,18 +1465,31 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
   }, [mode, draftDirty, onDirtyChange]);
 
   const schemaInput = useMemo<QuerySchemaInput | undefined>(() => {
-    if (schemaLoading || schemaError || tables.length === 0) return undefined;
+    const mainIsSql = query.mainTable.source === 'sql';
+    if (schemaLoading || (schemaError && !mainIsSql) || (!mainIsSql && tables.length === 0)) return undefined;
     return {
-      tables: tables.map((table) => ({
-        schema: table.schema || undefined,
-        name: table.name,
-        columns: table.columns.map((column) => ({
-          name: column.name,
-          dataType: column.dataType,
+      tables: [
+        ...(query.mainTable.source === 'sql'
+          ? [{
+              alias: effectiveAlias(query.mainTable),
+              name: query.mainTable.name || 'SQL_DATASET',
+              columns: (query.mainTable.outputColumns ?? []).map((name) => ({
+                name,
+                dataType: 'unknown',
+              })),
+            }]
+          : []),
+        ...tables.map((table) => ({
+          schema: table.schema || undefined,
+          name: table.name,
+          columns: table.columns.map((column) => ({
+            name: column.name,
+            dataType: column.dataType,
+          })),
         })),
-      })),
+      ],
     };
-  }, [tables, schemaLoading, schemaError]);
+  }, [tables, schemaLoading, schemaError, query.mainTable]);
 
   const build = useMemo(
     () => buildSql(query, { kind: dialect, schema: schemaInput }),
@@ -1397,11 +1500,25 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
   const tableContexts = useMemo<TableContext[]>(() => {
     const specs = [query.mainTable, ...query.joins];
     return specs.map((spec) => {
+      const alias = effectiveAlias(spec) || (spec === query.mainTable ? 't0' : '');
+      if (spec.source === 'sql') {
+        return {
+          alias,
+          name: spec.name || 'SQL 数据集',
+          source: 'sql',
+          columns: (spec.outputColumns ?? []).map((name) => ({
+            name,
+            dataType: 'SQL 输出列（请核对名称）',
+          })),
+        };
+      }
       const schemaTable = findSchemaTable(tables, spec);
       return {
-        alias: effectiveAlias(spec) || (spec === query.mainTable ? 't0' : ''),
+        alias,
         name: spec.name,
         schema: spec.schema,
+        comment: schemaTable?.comment,
+        source: 'table',
         columns: schemaTable?.columns ?? EMPTY_COLUMNS,
       };
     });
@@ -1409,10 +1526,13 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
 
   const tableOptions = useMemo<TableOption[]>(
     () =>
-      tables.map((table) => ({
-        value: tableKey(table),
-        label: `${table.schema ? `${table.schema}.` : ''}${table.name}（${table.columns.length} 列）`,
-      })),
+      tables.map((table) => {
+        const label = `${table.schema ? `${table.schema}.` : ''}${table.name}（${table.columns.length} 列）`;
+        return {
+          value: tableKey(table),
+          label: withComment(label, table.comment),
+        };
+      }),
     [tables],
   );
 
@@ -1431,10 +1551,8 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
       resolvedMainTable.name &&
       !options.some((option) => option.value === tableKey(resolvedMainTable))
     ) {
-      options.unshift({
-        value: tableKey(resolvedMainTable),
-        label: `${resolvedMainTable.schema ? `${resolvedMainTable.schema}.` : ''}${resolvedMainTable.name}（当前配置，schema 未返回）`,
-      });
+      const label = `${resolvedMainTable.schema ? `${resolvedMainTable.schema}.` : ''}${resolvedMainTable.name}（当前配置，schema 未返回）`;
+      options.unshift({ value: tableKey(resolvedMainTable), label });
     }
     return options;
   }, [tableOptions, resolvedMainTable]);
@@ -1508,19 +1626,13 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
     setDraftDirty(true);
   };
 
-  const selectMainTable = (key: string) => {
-    const identity = decodeTableKey(key);
-    if (!identity || !identity.name) return;
-    const actual = tables.find((table) => tableKey(table) === key);
-    const alias = query.mainTable.alias?.trim() || 't0';
+  const replaceMainTable = (nextMainTable: NonNullable<QueryModel['mainTable']>, message: string) => {
+    const alias = nextMainTable.alias?.trim() || query.mainTable.alias?.trim() || 't0';
     const nextResult = createDefaultQuery(expectKind, dialect).result;
     mutateQuery((current) => ({
       ...current,
-      mainTable: {
-        schema: actual?.schema ?? identity.schema,
-        name: identity.name,
-        alias,
-      },
+      keepSourceProjection: false,
+      mainTable: { ...nextMainTable, alias },
       // 主表变化后旧字段不能继续隐藏在条件/结果中；JOIN 保留，但 ON 中引用
       // 旧主表别名的一侧也必须重选，避免同名字段被静默当成新主表字段。
       filter: null,
@@ -1535,9 +1647,58 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
         })),
       })),
     }));
-    setDatasourceNotice(
-      '主表已更换：旧过滤条件、返回字段以及引用主表的 ON 字段已清空。请完善 JOIN 和结果配置后再应用。',
+    setDatasourceNotice(message);
+  };
+
+  const selectMainTable = (key: string) => {
+    const identity = decodeTableKey(key);
+    if (!identity || !identity.name) return;
+    const actual = tables.find((table) => tableKey(table) === key);
+    replaceMainTable(
+      {
+        source: 'table',
+        schema: actual?.schema ?? identity.schema,
+        name: identity.name,
+        alias: query.mainTable.alias?.trim() || 't0',
+      },
+      '主表已更换：旧 SQL 数据集、过滤条件、返回字段以及引用主表的 ON 字段已清空。请完善 JOIN 和结果配置后再应用。',
     );
+  };
+
+  const editSqlAsDataset = () => {
+    const sourceSql = sqlRef.current.trim();
+    const sourceError = validateSourceSql(sourceSql);
+    if (sourceError) {
+      setDraft((current) => ({ ...current, mode: 'sql', parseError: sourceError }));
+      return;
+    }
+    const inferred = inferSourceOutputColumns(sourceSql, dialect as 0 | 1 | 2 | 3);
+    const fallback = createDefaultQuery(expectKind, dialect);
+    const keepSourceProjection = expectKind === 0;
+    const nextResult = keepSourceProjection
+      ? { kind: 'exists' as const, columns: [], distinct: false, castText: false }
+      : fallback.result;
+    setDraft((current) => ({
+      mode: 'visual',
+      parseError: null,
+      notice: inferred.length
+        ? `已保守识别 ${inferred.length} 个显式输出别名；请核对并补充其余输出列。外层条件作用于原 SQL 的结果行，点击“应用更改”后才会替换当前 SQL。`
+        : '无法可靠推断输出列名，请在“SQL 数据集”中手动添加 SELECT 的实际输出列。原 SQL 会完整保留为派生表，点击“应用更改”后才会替换当前 SQL。',
+      query: {
+        ...fallback,
+        dialect,
+        keepSourceProjection,
+        mainTable: {
+          source: 'sql',
+          name: 'SQL_DATASET',
+          alias: current.query.mainTable.alias?.trim() || 't0',
+          sourceSql,
+          outputColumns: inferred,
+        },
+        result: nextResult,
+      },
+    }));
+    setDraftDirty(true);
   };
 
   const addJoin = () => {
@@ -1645,8 +1806,9 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
   );
 
   const result = query.result;
-  const firstOrder = result.kind === 'scalar' ? result.orderBy?.[0] : undefined;
-  const canAddJoin = !!query.mainTable.name;
+  const orders = result.kind === 'scalar' ? result.orderBy ?? [] : [];
+  const isSqlDataset = query.mainTable.source === 'sql';
+  const canAddJoin = isSqlDataset || !!query.mainTable.name;
   const hasSelectedMainColumns = tableContexts[0]?.columns.length > 0;
 
   const schemaAlert = schemaError ? (
@@ -1658,7 +1820,7 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
       description={
         <div className="dcc-qe-schema-error">
           <span>{schemaError}</span>
-          <Button size="small" icon={<ReloadOutlined />} onClick={() => setSchemaNonce((value) => value + 1)}>
+          <Button size="small" icon={<RefreshCw />} onClick={() => setSchemaNonce((value) => value + 1)}>
             重新读取
           </Button>
           <Typography.Text type="secondary">也可以切换到手写 SQL，原文不会被清空。</Typography.Text>
@@ -1673,7 +1835,7 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
       message="数据源没有返回可选择的表"
       description="请确认账号具有元数据读取权限，或点击刷新；仍可切换到手写 SQL。"
       action={
-        <Button size="small" icon={<ReloadOutlined />} onClick={() => setSchemaNonce((value) => value + 1)}>
+        <Button size="small" icon={<RefreshCw />} onClick={() => setSchemaNonce((value) => value + 1)}>
           刷新
         </Button>
       }
@@ -1736,8 +1898,18 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
           showIcon
           closable
           className="dcc-qe-section-alert"
-          message="无法可靠转换为图形配置；当前 SQL 原文未修改"
-          description={draft.parseError}
+          message="无法可靠拆解原 SQL；原文未修改"
+          description={(
+            <div className="dcc-qe-parse-error">
+              <div>{draft.parseError}</div>
+              {mode === 'sql' && sql.trim() && (
+                <div className="dcc-qe-parse-recovery">
+                  <span>不必理解原 SQL 内部结构，也可以把它作为数据集，在外层继续配置过滤、JOIN 和返回列。</span>
+                  <Button size="small" onClick={editSqlAsDataset}>以此 SQL 为基础图形化编辑</Button>
+                </div>
+              )}
+            </div>
+          )}
           onClose={() => setDraft((current) => ({ ...current, parseError: null }))}
         />
       )}
@@ -1769,9 +1941,10 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
             spellCheck={false}
           />
           <div className="dcc-qe-sql-actions">
-            <Button icon={<CheckOutlined />} onClick={tryParseManualSql}>
-              尝试转为可视化
+            <Button icon={<Check />} onClick={tryParseManualSql}>
+              完整拆解并转为可视化
             </Button>
+            <Button onClick={editSqlAsDataset}>保留原文，图形化外层编辑</Button>
             {expectKind === 3 && (
               <Select
                 allowClear
@@ -1803,7 +1976,7 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
               <span className="dcc-qe-flex-spacer" />
               <Button
                 size="small"
-                icon={<ReloadOutlined />}
+                icon={<RefreshCw />}
                 loading={schemaLoading}
                 onClick={() => setSchemaNonce((value) => value + 1)}
               >
@@ -1812,25 +1985,51 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
             </div>
             {schemaAlert}
             <div className="dcc-qe-main-table-row">
-              <Select
-                showSearch
-                loading={schemaLoading}
-                disabled={!datasourceId}
-                value={resolvedMainTable.name ? tableKey(resolvedMainTable) : undefined}
-                className="dcc-qe-main-table-select"
-                placeholder={schemaLoading ? '正在读取表结构…' : '选择主表'}
-                optionFilterProp="label"
-                options={mainTableOptions}
-                notFoundContent={schemaLoading ? '读取中' : '没有可选表，请刷新或检查数据源权限'}
-                onChange={selectMainTable}
-              />
+              {isSqlDataset ? (
+                <Tag color="processing" className="dcc-qe-dataset-tag">现有 SQL 数据集</Tag>
+              ) : (
+                <QuerySelect
+                  disabled={!datasourceId}
+                  value={resolvedMainTable.name ? tableKey(resolvedMainTable) : undefined}
+                  className="dcc-qe-main-table-select"
+                  placeholder={schemaLoading ? '正在读取表结构…' : '搜索并选择主表'}
+                  emptyText={schemaLoading ? '正在读取表结构…' : '没有可选表，请刷新或检查数据源权限'}
+                  options={mainTableOptions}
+                  onChange={(key) => {
+                    if (typeof key === 'string') selectMainTable(key);
+                  }}
+                />
+              )}
               <Tag className="dcc-qe-alias-tag">
                 别名 {effectiveAlias(query.mainTable) || 't0'}
               </Tag>
-              {query.mainTable.name && !hasSelectedMainColumns && !schemaLoading && !schemaError && tables.length > 0 && (
-                <Typography.Text type="warning">该表未返回字段，请刷新 schema 或直接手写 SQL。</Typography.Text>
+              {isSqlDataset ? (
+                <Button
+                  size="small"
+                  onClick={() => replaceMainTable(
+                    { source: 'table', schema: '', name: '', alias: query.mainTable.alias || 't0' },
+                    '已退出 SQL 数据集；请选择普通数据表。旧过滤、返回字段和 ON 引用已清空，原数据集 SQL 在重新进入前可从手写 SQL 找回（未应用前不会覆盖实际 SQL）。',
+                  )}
+                >
+                  切换为数据表
+                </Button>
+              ) : (
+                <Button size="small" onClick={editSqlAsDataset}>使用当前 SQL 作为数据集</Button>
+              )}
+              {!isSqlDataset && query.mainTable.name && !hasSelectedMainColumns && !schemaLoading && !schemaError && tables.length > 0 && (
+                <Typography.Text type="warning">该表未返回字段，请刷新 schema 或改用 SQL 数据集。</Typography.Text>
               )}
             </div>
+            {isSqlDataset && (
+              <SqlDatasetEditor
+                table={query.mainTable}
+                dialect={dialect}
+                onChange={(patch) => mutateQuery((current) => ({
+                  ...current,
+                  mainTable: { ...current.mainTable, ...patch },
+                }))}
+              />
+            )}
             {mainErrors.length > 0 && (
               <div className="dcc-qe-inline-errors" role="alert">
                 {mainErrors.map((error) => (
@@ -1848,7 +2047,7 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
                 <div className="dcc-qe-section-subtitle">仅支持 INNER / LEFT JOIN 和等值 ON 条件，不生成无 ON 的关联。</div>
               </div>
               <span className="dcc-qe-flex-spacer" />
-              <Button type="dashed" size="small" icon={<PlusOutlined />} disabled={!canAddJoin} onClick={addJoin}>
+              <Button type="dashed" size="small" icon={<Plus />} disabled={!canAddJoin} onClick={addJoin}>
                 添加 JOIN
               </Button>
             </div>
@@ -1901,7 +2100,7 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
                 <Button
                   size="small"
                   type="dashed"
-                  icon={<PlusOutlined />}
+                  icon={<Plus />}
                   disabled={!canAddJoin}
                   onClick={() =>
                     mutateQuery((current) => ({
@@ -1933,9 +2132,31 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
 
             {result.kind === 'exists' && (
               <div className="dcc-qe-result-grid">
+                {isSqlDataset && (
+                  <div className="dcc-qe-result-wide">
+                    <Checkbox
+                    checked={query.keepSourceProjection === true}
+                    onChange={(event) => mutateQuery((current) => ({
+                      ...current,
+                      keepSourceProjection: event.target.checked,
+                      result: current.result.kind === 'exists'
+                        ? {
+                            ...current.result,
+                            columns: event.target.checked ? [] : current.result.columns,
+                            distinct: event.target.checked ? false : current.result.distinct,
+                            ...(event.target.checked ? { outputAlias: undefined } : {}),
+                          }
+                        : current.result,
+                    }))}
+                    >
+                      保留原 SQL 的全部输出列（生成 t0.*，不再加 DISTINCT/CAST）
+                    </Checkbox>
+                  </div>
+                )}
                 <label className="dcc-qe-field-block dcc-qe-result-wide">
                   <Typography.Text>返回明细列（可空 = *）</Typography.Text>
                   <FieldMultiSelect
+                    disabled={query.keepSourceProjection === true}
                     value={result.columns ?? []}
                     tables={tableContexts}
                     onChange={(refs) => {
@@ -1955,10 +2176,62 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
                 </label>
                 <Checkbox
                   checked={result.distinct === true}
+                  disabled={query.keepSourceProjection === true}
                   onChange={(event) => patchResult('exists', { distinct: event.target.checked })}
                 >
                   DISTINCT 去重
                 </Checkbox>
+                {(result.columns?.length ?? 0) > 0 && !query.keepSourceProjection && (
+                  <div className="dcc-qe-output-columns dcc-qe-result-wide">
+                    <Typography.Text strong>输出顺序与列别名</Typography.Text>
+                    {(result.columns ?? []).map((column, index) => {
+                      const updateColumns = (columns: typeof result.columns) => patchResult('exists', { columns });
+                      const move = (offset: number) => {
+                        const next = [...(result.columns ?? [])];
+                        const target = index + offset;
+                        if (target < 0 || target >= next.length) return;
+                        [next[index], next[target]] = [next[target], next[index]];
+                        updateColumns(next);
+                      };
+                      return (
+                        <div className="dcc-qe-output-column-row" key={`${refKey(column)}-${index}`}>
+                          <span className="dcc-qe-order-index">{index + 1}</span>
+                          <FieldSelect
+                            value={column}
+                            tables={tableContexts}
+                            onChange={(ref) => {
+                              const next = [...(result.columns ?? [])];
+                              next[index] = {
+                                ...(ref ?? { table: '', column: '' }),
+                                ...(column.outputAlias ? { outputAlias: column.outputAlias } : {}),
+                              };
+                              updateColumns(next);
+                            }}
+                          />
+                          <Input
+                            value={column.outputAlias ?? ''}
+                            placeholder="输出 AS 别名（可选）"
+                            onChange={(event) => {
+                              const next = [...(result.columns ?? [])];
+                              next[index] = { ...column, outputAlias: event.target.value || undefined };
+                              updateColumns(next);
+                            }}
+                          />
+                          <Button size="small" disabled={index === 0} onClick={() => move(-1)}>上移</Button>
+                          <Button size="small" disabled={index === (result.columns?.length ?? 0) - 1} onClick={() => move(1)}>下移</Button>
+                          <Button
+                            size="small"
+                            type="text"
+                            danger
+                            icon={<Trash2 />}
+                            aria-label={`移除返回列 ${index + 1}`}
+                            onClick={() => updateColumns((result.columns ?? []).filter((_, i) => i !== index))}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -2045,49 +2318,72 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
                   />
                 </label>
                 {result.aggregation === 'first' && (
-                  <>
-                    <label className="dcc-qe-field-block">
-                      <Typography.Text>第一行排序字段</Typography.Text>
-                      <FieldSelect
-                        value={firstOrder?.field ?? null}
-                        tables={tableContexts}
-                        allowClear
-                        placeholder="不排序时第一行不确定"
-                        onChange={(field) =>
-                          patchResult('scalar', {
-                            orderBy: field
-                              ? [
-                                  {
-                                    field,
-                                    direction: firstOrder?.direction ?? ('desc' as SortDirection),
-                                  },
-                                ]
-                              : [],
-                          })
-                        }
-                      />
-                    </label>
-                    <label className="dcc-qe-field-block">
-                      <Typography.Text>排序方向</Typography.Text>
-                      <Select
-                        value={firstOrder?.direction ?? 'desc'}
-                        disabled={!firstOrder}
-                        options={[
-                          { value: 'desc', label: '倒序 DESC（最新/最大在前）' },
-                          { value: 'asc', label: '正序 ASC' },
-                        ]}
-                        onChange={(direction: SortDirection) => {
-                          if (!firstOrder) return;
-                          patchResult('scalar', {
-                            orderBy: [{ field: firstOrder.field, direction }],
-                          });
-                        }}
-                      />
-                    </label>
+                  <div className="dcc-qe-order-editor dcc-qe-result-wide">
+                    <div className="dcc-qe-order-head">
+                      <Typography.Text strong>多字段排序（按顺序生效）</Typography.Text>
+                      <Button
+                        size="small"
+                        type="dashed"
+                        icon={<Plus />}
+                        onClick={() => patchResult('scalar', {
+                          orderBy: [...orders, { field: firstField(tableContexts), direction: 'desc' }],
+                        })}
+                      >
+                        添加排序
+                      </Button>
+                    </div>
+                    {orders.length === 0 && <Typography.Text type="warning">未配置排序，第一行返回结果不确定。</Typography.Text>}
+                    {orders.map((order, index) => {
+                      const updateOrders = (next: NonNullable<typeof result.orderBy>) => patchResult('scalar', { orderBy: next });
+                      const move = (offset: number) => {
+                        const next = [...orders];
+                        const target = index + offset;
+                        if (target < 0 || target >= next.length) return;
+                        [next[index], next[target]] = [next[target], next[index]];
+                        updateOrders(next);
+                      };
+                      return (
+                        <div className="dcc-qe-order-row" key={index}>
+                          <span className="dcc-qe-order-index">{index + 1}</span>
+                          <FieldSelect
+                            value={order.field}
+                            tables={tableContexts}
+                            placeholder={`排序字段 ${index + 1}`}
+                            onChange={(field) => {
+                              const next = [...orders];
+                              next[index] = { ...order, field: field ?? { table: '', column: '' } };
+                              updateOrders(next);
+                            }}
+                          />
+                          <Select
+                            value={order.direction}
+                            options={[
+                              { value: 'desc', label: '倒序 DESC' },
+                              { value: 'asc', label: '正序 ASC' },
+                            ]}
+                            onChange={(direction: SortDirection) => {
+                              const next = [...orders];
+                              next[index] = { ...order, direction };
+                              updateOrders(next);
+                            }}
+                          />
+                          <Button size="small" disabled={index === 0} onClick={() => move(-1)}>上移</Button>
+                          <Button size="small" disabled={index === orders.length - 1} onClick={() => move(1)}>下移</Button>
+                          <Button
+                            size="small"
+                            type="text"
+                            danger
+                            icon={<Trash2 />}
+                            aria-label={`删除排序 ${index + 1}`}
+                            onClick={() => updateOrders(orders.filter((_, i) => i !== index))}
+                          />
+                        </div>
+                      );
+                    })}
                     <Typography.Text type="secondary" className="dcc-qe-result-note">
                       新配置的第一行查询固定 LIMIT 1；旧 SQL 缺少 LIMIT 时会保留原形态并给出警告。
                     </Typography.Text>
-                  </>
+                  </div>
                 )}
                 <label className="dcc-qe-field-block dcc-qe-output-alias">
                   <Typography.Text>输出列名（可选）</Typography.Text>
@@ -2205,7 +2501,7 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
               <span className="dcc-qe-flex-spacer" />
               <Button
                 type="primary"
-                icon={<CheckOutlined />}
+                icon={<Check />}
                 disabled={!build.valid || !build.sql || !datasourceId}
                 onClick={applyDraft}
               >

@@ -1,4 +1,4 @@
-import { Typography } from 'antd';
+import { Typography } from '@/components/ui/compat';
 
 /** 把 JSON 文本格式化展示；解析失败按原文显示，绝不吞内容 */
 export function JsonView({ text }: { text?: string | null }) {

@@ -87,12 +87,16 @@ export interface DccDatasourceVo extends AuditFields {
 export interface DccColumnSchemaVo {
   name: string;
   dataType: string;
+  /** 数据库字段备注；旧后端或无备注时为空 */
+  comment?: string | null;
 }
 
 /** 数据源表结构 */
 export interface DccTableSchemaVo {
   schema: string;
   name: string;
+  /** 数据库表备注；旧后端或无备注时为空 */
+  comment?: string | null;
   columns: DccColumnSchemaVo[];
 }
 

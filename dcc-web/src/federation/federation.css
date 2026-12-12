@@ -9,15 +9,127 @@
   min-height: 100%;
 }
 
+.dcc-federated {
+  /* 当前 kit 组件使用 --color-*；与下面的 --dcc-* 同步到 uiam 令牌。 */
+  --color-canvas: var(--body-bg, #f4f5f7);
+  --color-surface: var(--surface-strong, #ffffff);
+  --color-sunken: var(--surface-sunken, #fafbfc);
+  --color-line: var(--line, #e3e6eb);
+  --color-line-strong: var(--line-strong, #cbd1da);
+  --color-ink: var(--ink, var(--t1, #191c21));
+  --color-ink-soft: var(--ink-soft, var(--t2, #4a505a));
+  --color-muted: var(--ink-mute, var(--t3, #7c828d));
+  --color-accent: var(--accent, #1f4f9e);
+  --color-accent-strong: var(--accent, #143a7a);
+  --color-accent-soft: var(--accent-soft, #eaf0fb);
+  --color-danger: var(--danger, #b3392e);
+  --color-danger-soft: var(--danger-soft, #fbebe9);
+  --color-warn: var(--warn, #a2670a);
+  --color-warn-soft: var(--warn-soft, #fbf1e0);
+  --color-success: var(--ok, #157a4a);
+  --color-success-soft: var(--ok-soft, #e7f4ec);
+  --color-info: var(--accent, #2a5bd7);
+  --color-info-soft: var(--accent-soft, #eaeffd);
+  --color-violet: #6344c6;
+  --color-violet-soft: #efeafc;
+  --color-row-hover: var(--surface-hover, #eef2f8);
+  --color-group-head: var(--surface-sunken, #f1f4f9);
+  --color-guide: var(--line-strong, #d6dbe3);
+  --color-focus: var(--accent, #1f4f9e);
+  --dcc-bg: var(--canvas, var(--body-bg, #f5f7fa));
+  --dcc-border: var(--line, #e6e9ef);
+  --dcc-border-strong: var(--line-strong, #d4dae3);
+  --dcc-text: var(--ink, var(--t1, #1f2430));
+  --dcc-text-secondary: var(--ink-soft, var(--t2, #344054));
+  --dcc-muted: var(--ink-mute, var(--t3, #667085));
+  --dcc-surface: var(--surface-strong, #ffffff);
+  --dcc-surface-raised: var(--win-bg, var(--surface-strong, #ffffff));
+  --dcc-surface-subtle: var(--surface-sunken, #fbfcfe);
+  --dcc-surface-muted: var(--surface-sunken, #f6f8fa);
+  --dcc-surface-hover: var(--surface-hover, #f8fbff);
+  --dcc-border-soft: var(--line-soft, #edf0f5);
+  --dcc-border-dashed: var(--line-strong, #d9e2ef);
+  --dcc-accent: var(--brand, var(--accent, #1677ff));
+  --dcc-accent-soft: var(--brand-soft, var(--accent-soft, #eef4ff));
+  --dcc-accent-border: var(--brand-line, #d6e4ff);
+  --dcc-group-border: var(--line, #e2e8f2);
+  --dcc-group-bg: var(--surface-hover, #f8fbff);
+  --dcc-group-depth-bg: var(--surface-sunken, #fcfaff);
+  --dcc-group-depth-border: #b37feb;
+  --dcc-danger: var(--danger, #cf1322);
+  --dcc-danger-soft: var(--danger-soft, #fff2f0);
+  --dcc-code-text: var(--ink, var(--t1, #24292f));
+  color: var(--dcc-text);
+  color-scheme: light;
+}
+
 .dcc-federated[data-theme='dark'] {
-  --dcc-bg: #141414;
-  --dcc-border: #303030;
-  --dcc-text: #e6e6e6;
+  --color-canvas: var(--body-bg, #1a1a1e);
+  --color-surface: var(--surface-strong, #26262c);
+  --color-sunken: rgba(255, 255, 255, 0.06);
+  --color-line: var(--line, rgba(255, 255, 255, 0.085));
+  --color-line-strong: var(--line-strong, rgba(255, 255, 255, 0.15));
+  --color-ink: var(--ink, var(--t1, #f4f4f7));
+  --color-ink-soft: var(--ink-soft, var(--t2, #c3c3ca));
+  --color-muted: var(--ink-mute, var(--t3, #8b8b93));
+  --color-accent: var(--accent, #4096ff);
+  --color-accent-strong: #7db5ff;
+  --color-accent-soft: var(--accent-soft, rgba(10, 132, 255, 0.2));
+  --color-danger: var(--danger, #ff8b81);
+  --color-danger-soft: var(--danger-soft, rgba(255, 69, 58, 0.17));
+  --color-warn: var(--warn, #f5c25c);
+  --color-warn-soft: var(--warn-soft, rgba(255, 159, 10, 0.17));
+  --color-success: var(--ok, #5fdc96);
+  --color-success-soft: var(--ok-soft, rgba(52, 199, 89, 0.17));
+  --color-info: #7db5ff;
+  --color-info-soft: rgba(10, 132, 255, 0.17);
+  --color-violet: #c084fc;
+  --color-violet-soft: rgba(179, 127, 235, 0.17);
+  --color-row-hover: var(--surface-hover, rgba(10, 132, 255, 0.14));
+  --color-group-head: rgba(255, 255, 255, 0.085);
+  --color-guide: var(--line-strong, rgba(255, 255, 255, 0.15));
+  --color-focus: var(--accent, #4096ff);
+  --dcc-bg: var(--canvas, var(--body-bg, #1a1a1e));
+  --dcc-border: var(--line, rgba(255, 255, 255, 0.085));
+  --dcc-border-strong: var(--line-strong, rgba(255, 255, 255, 0.15));
+  --dcc-text: var(--ink, var(--t1, #f4f4f7));
+  --dcc-text-secondary: var(--ink-soft, var(--t2, #c3c3ca));
+  --dcc-muted: var(--ink-mute, var(--t3, #8b8b93));
+  --dcc-surface: var(--surface-strong, #26262c);
+  --dcc-surface-raised: var(--win-bg, var(--surface-strong, #212126));
+  --dcc-surface-subtle: var(--surface-sunken, rgba(255, 255, 255, 0.06));
+  --dcc-surface-muted: rgba(255, 255, 255, 0.075);
+  --dcc-surface-hover: var(--surface-hover, rgba(10, 132, 255, 0.14));
+  --dcc-border-soft: var(--line-soft, rgba(255, 255, 255, 0.05));
+  --dcc-border-dashed: var(--line-strong, rgba(255, 255, 255, 0.15));
+  --dcc-accent: var(--brand, var(--accent, #4096ff));
+  --dcc-accent-soft: var(--brand-soft, rgba(10, 132, 255, 0.2));
+  --dcc-accent-border: var(--brand-line, rgba(10, 132, 255, 0.48));
+  --dcc-group-border: var(--line, rgba(255, 255, 255, 0.085));
+  --dcc-group-bg: rgba(10, 132, 255, 0.08);
+  --dcc-group-depth-bg: rgba(179, 127, 235, 0.08);
+  --dcc-group-depth-border: #c084fc;
+  --dcc-danger: var(--danger, #ff8b81);
+  --dcc-danger-soft: var(--danger-soft, rgba(255, 69, 58, 0.17));
+  --dcc-code-text: var(--ink, var(--t1, #f4f4f7));
+  color-scheme: dark;
 }
 
 .dcc-federated[data-theme='dark'] .dcc-sider,
 .dcc-federated[data-theme='dark'] .dcc-header,
 .dcc-federated[data-theme='dark'] .dcc-brand {
-  background: #1f1f1f;
-  color: #e6e6e6;
+  background: var(--dcc-surface);
+  color: var(--dcc-text);
+}
+
+/* 检查项 kit 弹窗：overlay 以宿主联邦窗口为定位包含块，高度跟随当前窗口。
+   默认 py-10 会在矮窗口里额外占掉 80px；这里只压缩本表单遮罩的留白。 */
+.dcc-federated .dcc-check-item-overlay {
+  align-items: center;
+  padding: 12px;
+}
+
+.dcc-federated .dcc-check-item-dialog {
+  height: 100%;
+  max-height: 100%;
 }

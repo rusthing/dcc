@@ -6,9 +6,9 @@
  * 四个动作：试跑（不落库）、立即执行、静默、编辑。
  */
 
-import { ApartmentOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Card, DatePicker, Descriptions, Empty, Form, Input, Select, Space, Switch, Dropdown, Tag, Tooltip, Tree, Typography,  } from 'antd';
-import type { DataNode } from 'antd/es/tree';
+import { Network, Plus, RefreshCw } from 'lucide-react';
+import { Alert, App, Button, Card, DatePicker, Descriptions, Empty, Form, Input, Select, Space, Switch, Dropdown, Tag, Tooltip, Tree, Typography, useAuditConfirm } from '@/components/ui/compat';
+import type { LegacyTreeNode as DataNode } from '@/components/ui/compat';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -35,7 +35,7 @@ import {
 } from '../../dic';
 import { SpecTable, type SpecSort } from '../../components/SpecTable';
 import { usePaged } from '../../hooks/usePaged';
-import { Modal } from '../../lib/federated-overlay';
+import { Modal } from '@/components/ui/compat';
 import { CheckItemFormModal, toCheckItemInput, type CheckItemFormValues } from './CheckItemForm';
 
 const UNGROUPED = '__ungrouped';
@@ -59,7 +59,9 @@ function pathMap(list: DccCheckGroupTreeVo[], prefix: string[] = []): Map<string
 }
 
 export default function CheckItemPage() {
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
+  const auditConfirm = useAuditConfirm();
+  const [silenceForm] = Form.useForm();
   const [keywordInput, setKeywordInput] = useState('');
   const [keyword, setKeyword] = useState('');
   const [groupTree, setGroupTree] = useState<DccCheckGroupTreeVo[]>([]);
@@ -363,13 +365,12 @@ export default function CheckItemPage() {
     record.groupId ? groupPaths.get(record.groupId)?.join(' / ') ?? '—' : '未分组';
 
   const confirmRemove = (record: DccCheckItemVo) => {
-    modal.confirm({
+    void auditConfirm({
       title: `删除检查项 ${record.name}？`,
-      content: '删除后停止上报，已有报警窗口到期自动销警。',
+      content: '删除后停止上报，已有报警窗口到期自动销警。请输入审核口令确认。',
       okText: '删除',
-      okButtonProps: { danger: true },
       onOk: () => remove(record),
-    });
+    }).catch((error) => message.error(error instanceof Error ? error.message : String(error)));
   };
 
   const moreMenu = (record: DccCheckItemVo) => ({
@@ -423,7 +424,7 @@ export default function CheckItemPage() {
         />
         <div className="dcc-group-panel-footer">
           <Link to="/check-groups">
-            <Button type="link" size="small" icon={<ApartmentOutlined />}>
+            <Button type="link" size="small" icon={<Network />}>
               管理分组
             </Button>
           </Link>
@@ -431,7 +432,7 @@ export default function CheckItemPage() {
       </Card>
 
       <Card
-        className="dcc-card"
+        className="dcc-card dcc-fill-card"
         style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
         styles={{ body: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } }}
       >
@@ -473,13 +474,13 @@ export default function CheckItemPage() {
               value={selectedDatasource}
               onChange={(value) => setSelectedDatasource(value)}
             />
-            <Button icon={<ReloadOutlined />} onClick={loadAll}>
+            <Button icon={<RefreshCw />} onClick={loadAll}>
               刷新
             </Button>
           </Space>
           <Button
             type="primary"
-            icon={<PlusOutlined />}
+            icon={<Plus />}
             disabled={!scanConfig}
             title={scanConfig ? undefined : '扫描配置加载失败，无法校验执行周期'}
             onClick={openCreate}
@@ -581,6 +582,7 @@ export default function CheckItemPage() {
             {
               title: '操作',
               width: 112,
+              fixed: 'right',
               render: (_, record) => (
                 <Space size={4}>
                   <Tooltip title={record.enabled ? undefined : '检查项已停用；启用后才能执行'}>
@@ -664,7 +666,7 @@ export default function CheckItemPage() {
         ]}
         destroyOnHidden
       >
-        <Form layout="vertical">
+        <Form form={silenceForm} layout="vertical">
           <Form.Item label="静默到" extra="到点前报警只落库不通知；恢复语义不变，窗口到期仍会自动销警。必须晚于当前时间。">
             <DatePicker
               showTime

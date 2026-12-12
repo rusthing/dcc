@@ -53,6 +53,12 @@ export interface TableSpec {
   name: string;
   /** 字段引用使用的别名；留空时使用 name。 */
   alias?: string;
+  /** sql 表示把一段单条 SELECT/WITH 作为派生表；缺省为普通数据表。 */
+  source?: 'table' | 'sql';
+  /** source=sql 时的原始查询，内部投影、JOIN、GROUP BY 等保持原样。 */
+  sourceSql?: string;
+  /** 无法从任意 SQL 可靠读取元数据，由用户确认/维护派生表输出列。 */
+  outputColumns?: string[];
 }
 
 export interface ColumnRef {
@@ -174,6 +180,8 @@ export type QueryResult =
 export interface QueryModel {
   version: typeof QUERY_MODEL_VERSION;
   expectKind: ExpectKind;
+  /** 仅适用于以 SQL 数据集为主表的 exists：直接输出主表别名.*，保留原投影。 */
+  keepSourceProjection?: boolean;
   /** 推荐在 AST 中保存方言；buildSql 的参数可覆盖。 */
   dialect?: SqlDialect;
   /** 兼容调用方直接传 kind；dialect 优先。 */
@@ -341,10 +349,142 @@ function quoteIdentifier(kind: SqlDialect, name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
 
+function sourceSqlForSubquery(raw: string): string {
+  // 只移除语句末尾、其后仅有空白或注释的那一个分号；不触碰字符串中的分号。
+  return raw.trim().replace(
+    /;(?=(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*$)/,
+    '',
+  );
+}
+
 function tableReference(kind: SqlDialect, table: TableSpec): string {
+  if (table.source === 'sql') return `(${sourceSqlForSubquery(table.sourceSql ?? '')})`;
   const name = quoteIdentifier(kind, table.name.trim());
   if (kind === 3 || !table.schema?.trim()) return name;
   return `${quoteIdentifier(kind, table.schema.trim())}.${name}`;
+}
+
+/** 数据集原文会进入最终 SQL；只做词法级单语句边界检查，不假装理解完整 AST。 */
+export function validateSourceSql(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return '请填写 SQL 数据集查询';
+  let sql = raw.trim();
+  if (sql.includes('\0')) return 'SQL 数据集包含非法 NUL 字符';
+  if (sql.length > 20000) return 'SQL 数据集超过快照 20000 字符限制，请精简或继续使用手写 SQL';
+  if (!/^(select|with)\b/i.test(sql)) return 'SQL 数据集必须以 SELECT 或 WITH 开始';
+  sql = sourceSqlForSubquery(sql);
+
+  let quote: "'" | '"' | '`' | null = null;
+  let lineComment = false;
+  let blockComment = false;
+  let depth = 0;
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+    if (lineComment) {
+      if (ch === '\n') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (ch === '*' && next === '/') {
+        blockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (quote) {
+      // MySQL 字符串中的反斜杠转义只用于边界识别；最终仍交给目标数据库解析。
+      if (quote === "'" && ch === '\\' && next) {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) {
+        if (next === quote) {
+          i += 1;
+          continue;
+        }
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '-' && next === '-') {
+      lineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      blockComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth -= 1;
+    if (ch === ';' && depth === 0) return 'SQL 数据集只能包含一条查询，请移除额外的分号或语句';
+  }
+  if (quote || blockComment) return 'SQL 数据集的引号或块注释未结束';
+  if (depth !== 0) return 'SQL 数据集的括号不配对';
+  return null;
+}
+
+/** 从简单顶层 SELECT 项提取输出名；表达式、星号和无法确定的项一律跳过。 */
+export function inferSourceOutputColumns(raw: string, kind: SqlDialect = 1): string[] {
+  try {
+    const tokens = tokenize(raw, kind);
+    let depth = 0;
+    let selectAt = -1;
+    // WITH 后的第一个 SELECT 可能属于 CTE；只取顶层、最终主查询的 SELECT。
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (tokens[i].text === '(') depth += 1;
+      else if (tokens[i].text === ')') depth -= 1;
+      else if (depth === 0 && isWord(tokens[i], 'select')) {
+        selectAt = i;
+        break;
+      }
+    }
+    if (selectAt < 0) return [];
+    depth = 0;
+    let fromAt = -1;
+    for (let i = selectAt + 1; i < tokens.length; i += 1) {
+      if (tokens[i].text === '(') depth += 1;
+      else if (tokens[i].text === ')') depth -= 1;
+      else if (depth === 0 && isWord(tokens[i], 'from')) {
+        fromAt = i;
+        break;
+      }
+    }
+    const end = fromAt >= 0 ? fromAt : tokens.length;
+    const projection = tokens.slice(selectAt + 1, end);
+    const distinct = isWord(projection[0], 'distinct') ? 1 : 0;
+    return splitTopLevelCommas(projection.slice(distinct)).flatMap((part) => {
+      if (!part.length || part.some((token) => token.text === '*')) return [];
+      let alias: Token | undefined;
+      let output: Token | undefined;
+      if (isWord(part[part.length - 2], 'as') && isIdentifierToken(part[part.length - 1])) {
+        alias = part[part.length - 1];
+      } else if (part.length >= 2 && isIdentifierToken(part[part.length - 1]) && isIdentifierToken(part[part.length - 2])) {
+        // 仅接受“简单字段 别名”，避免把 count(x) cnt 等表达式误判成字段名。
+        if (part.length !== 2) return [];
+        alias = part[part.length - 1];
+      } else if (part.length === 1 && isColumnToken(part[0])) {
+        output = part[0];
+      } else if (
+        part.length === 3 &&
+        isColumnToken(part[0]) &&
+        part[1].text === '.' &&
+        isColumnToken(part[2])
+      ) {
+        output = part[2];
+      }
+      const result = alias ?? output;
+      if (!result) return [];
+      return [result.type === 'word' && kind === 0 ? result.text.toLowerCase() : result.text];
+    });
+  } catch {
+    return [];
+  }
 }
 
 function columnSql(kind: SqlDialect, ref: ColumnRef): string {
@@ -504,7 +644,29 @@ export function validate(query: QueryModel, options: ValidateOptions = {}): Vali
   }
 
   const main: Record<string, unknown> = isObject(query.mainTable) ? query.mainTable : {};
-  if (!isIdentifier(main.name)) errors.push('请选择主表');
+  const mainIsSql = main.source === 'sql';
+  if (main.source !== undefined && main.source !== 'table' && main.source !== 'sql') {
+    errors.push('主表来源必须是 table 或 sql');
+  }
+  if (mainIsSql) {
+    const sourceError = validateSourceSql(main.sourceSql);
+    if (sourceError) errors.push(sourceError);
+    if (!isIdentifier(main.alias)) errors.push('SQL 数据集必须设置外层表别名');
+    if (main.outputColumns !== undefined && !Array.isArray(main.outputColumns)) {
+      errors.push('SQL 数据集输出列必须是数组');
+    } else if (Array.isArray(main.outputColumns)) {
+      const outputNames = new Set<string>();
+      main.outputColumns.forEach((column, index) => {
+        if (typeof column !== 'string' || !isIdentifier(column)) {
+          errors.push(`SQL 数据集第 ${index + 1} 个输出列名无效`);
+        } else if (outputNames.has(column)) {
+          errors.push(`SQL 数据集输出列「${column}」重复，请保持唯一`);
+        } else {
+          outputNames.add(column);
+        }
+      });
+    }
+  } else if (!isIdentifier(main.name)) errors.push('请选择主表');
   if (main.alias !== undefined && !isIdentifier(main.alias)) {
     errors.push('主表别名不能为空或包含 NUL 字符');
   }
@@ -578,9 +740,16 @@ export function validate(query: QueryModel, options: ValidateOptions = {}): Vali
   // schema 通常来自数据源元数据（只有原表名），而 AST 使用 t0/j0 等界面别名。
   // 按本次查询的 table.name/schema 把同一份列集合绑定到查询别名。
   for (const table of [query.mainTable, ...joins]) {
-    if (!isObject(table) || !isIdentifier(table.name)) continue;
+    if (!isObject(table)) continue;
     const alias = effectiveAlias(table as TableSpec);
-    if (schemas.has(alias)) continue;
+    if (table.source === 'sql') {
+      const outputColumns = Array.isArray(table.outputColumns)
+        ? table.outputColumns.filter((column): column is string => typeof column === 'string')
+        : [];
+      schemas.set(alias, new Set(outputColumns));
+      continue;
+    }
+    if (!isIdentifier(table.name) || schemas.has(alias)) continue;
     const source =
       (table.schema ? schemas.get(`${table.schema}.${table.name}`) : undefined) ??
       schemas.get(table.name);
@@ -857,6 +1026,22 @@ function validateResult(
   const alias = result.outputAlias;
   if (alias !== undefined && !isIdentifier(alias)) errors.push('结果输出列名不能为空');
 
+  if (query.keepSourceProjection) {
+    if (expectKind !== 0 || result.kind !== 'exists') {
+      errors.push('保留 SQL 数据集投影仅适用于“存在异常行”判据');
+    }
+    if (query.mainTable?.source !== 'sql') {
+      errors.push('保留来源投影只能用于 SQL 数据集主表');
+    }
+    if (result.kind === 'exists') {
+      if ((result.columns?.length ?? 0) > 0) {
+        errors.push('保留来源投影时不能再指定返回列；请关闭该模式后逐列配置');
+      }
+      if (result.distinct) errors.push('保留来源投影时不能使用 DISTINCT');
+      if (result.outputAlias) errors.push('保留来源投影时不能设置单一结果别名');
+    }
+  }
+
   if (result.kind === 'exists') {
     if (result.columns !== undefined && !Array.isArray(result.columns)) {
       errors.push('exists 的 columns 必须是数组');
@@ -1040,6 +1225,9 @@ function renderSelect(kind: SqlDialect, query: QueryModel): string {
   const result = query.result;
   const shouldCast = result.castText !== false;
   if (result.kind === 'exists') {
+    if (query.keepSourceProjection) {
+      return `select ${quoteIdentifier(kind, effectiveAlias(query.mainTable))}.*`;
+    }
     const distinct = result.distinct ? 'distinct ' : '';
     const columns = result.columns?.length
       ? result.columns
@@ -1093,7 +1281,8 @@ export function buildSql(query: QueryModel, options: BuildSqlOptions | SqlDialec
   }
   const kind = resolveDialect(query, normalizedOptions.kind) as SqlDialect;
   const mainAlias = effectiveAlias(query.mainTable);
-  const from = `${tableReference(kind, query.mainTable)} as ${quoteIdentifier(kind, mainAlias)}`;
+  const mainReference = tableReference(kind, query.mainTable);
+  const from = `${mainReference} as ${quoteIdentifier(kind, mainAlias)}`;
   const joins = query.joins
     .map((join) => {
       const alias = effectiveAlias(join);
@@ -2348,6 +2537,9 @@ function inspectQueryStructure(value: unknown, path = 'query'): string[] {
   if (![0, 1, 2, 3, 4].includes(value.expectKind as number)) errors.push(`${path}.expectKind 无效`);
   if (value.dialect !== undefined && ![0, 1, 2, 3].includes(value.dialect as number)) errors.push(`${path}.dialect 无效`);
   if (value.kind !== undefined && ![0, 1, 2, 3].includes(value.kind as number)) errors.push(`${path}.kind 无效`);
+  if (value.keepSourceProjection !== undefined && typeof value.keepSourceProjection !== 'boolean') {
+    errors.push(`${path}.keepSourceProjection 必须是布尔值`);
+  }
   inspectTable(value.mainTable, `${path}.mainTable`, errors, true);
   if (!Array.isArray(value.joins)) errors.push(`${path}.joins 必须是数组`);
   else {
@@ -2373,10 +2565,21 @@ function inspectTable(value: unknown, path: string, errors: string[], main: bool
     errors.push(`${path} 必须是对象`);
     return;
   }
-  if (typeof value.name !== 'string') errors.push(`${path}.name 必须是字符串`);
+  if (value.name !== undefined && typeof value.name !== 'string') errors.push(`${path}.name 必须是字符串`);
   if (value.schema !== undefined && typeof value.schema !== 'string') errors.push(`${path}.schema 必须是字符串`);
   if (value.alias !== undefined && typeof value.alias !== 'string') errors.push(`${path}.alias 必须是字符串`);
-  if (main && value.name === undefined) errors.push(`${path}.name 缺失`);
+  if (value.source !== undefined && value.source !== 'table' && value.source !== 'sql') {
+    errors.push(`${path}.source 必须是 table 或 sql`);
+  }
+  if (value.sourceSql !== undefined && typeof value.sourceSql !== 'string') {
+    errors.push(`${path}.sourceSql 必须是字符串`);
+  }
+  if (value.outputColumns !== undefined) {
+    if (!Array.isArray(value.outputColumns) || value.outputColumns.some((column) => typeof column !== 'string')) {
+      errors.push(`${path}.outputColumns 必须是字符串数组`);
+    }
+  }
+  if (main && value.name === undefined && value.source !== 'sql') errors.push(`${path}.name 缺失`);
 }
 
 function inspectColumnRef(value: unknown, path: string, errors: string[]): void {

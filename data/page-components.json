@@ -1,0 +1,11 @@
+{
+  "app": "dcc",
+  "components": [
+    "check-groups",
+    "check-items",
+    "datasources",
+    "notify",
+    "overview",
+    "runs"
+  ]
+}

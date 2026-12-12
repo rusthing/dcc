@@ -10,8 +10,8 @@
  * 表达式三个 helper 里。
  */
 
-import { CheckOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
-import { Alert, Button, Col, Divider, Input, Row, Select, Space, Typography } from 'antd';
+import { Plus, Check, Trash2 } from 'lucide-react';
+import { Alert, Button, Col, Divider, Input, Row, Select, Space, Typography } from '@/components/ui/compat';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { datasourceApi } from '../../api/datasource';
 import type {
@@ -426,14 +426,14 @@ export function SqlCheckBuilder({
             <Button
               type="text"
               danger
-              icon={<DeleteOutlined />}
+              icon={<Trash2 />}
               onClick={() => setConditions((prev) => prev.filter((item) => item.key !== condition.key))}
             />
           </Col>
         </Row>
       ))}
 
-      <Button type="dashed" icon={<PlusOutlined />} onClick={addCondition} disabled={!columns.length} block>
+      <Button type="dashed" icon={<Plus />} onClick={addCondition} disabled={!columns.length} block>
         添加条件
       </Button>
 
@@ -559,7 +559,7 @@ export function SqlCheckBuilder({
       <Space>
         <Button
           type="primary"
-          icon={<CheckOutlined />}
+          icon={<Check />}
           disabled={!sql || !!conditionError}
           onClick={() => onApply({ sql, timeFormat: timeFormatOfSql() })}
         >

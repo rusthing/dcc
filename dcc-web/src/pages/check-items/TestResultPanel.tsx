@@ -4,16 +4,8 @@
  * 把服务端判定时生成的指标和样本翻译成人话；原始 JSON 只放在高级详情里。
  * 这里只负责展示，不提供状态开关，也不参与试跑配置。
  */
-import {
-  Alert,
-  Collapse,
-  Descriptions,
-  Space,
-  Table,
-  Tag,
-  Typography,
-} from 'antd';
-import type { ColumnsType } from 'antd/es/table';
+import { Alert, Collapse, Descriptions, Space, Table, Tag, Typography } from '@/components/ui/compat';
+import type { ColumnsType } from '@/components/table-types';
 import dayjs from 'dayjs';
 import type { ReactNode } from 'react';
 import type { DccCheckTestVo, ExpectKind } from '../../api/types';

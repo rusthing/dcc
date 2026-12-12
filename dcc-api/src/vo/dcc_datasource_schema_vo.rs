@@ -22,6 +22,8 @@ pub struct DccTableSchemaVo {
     pub schema: String,
     /// 表名
     pub name: String,
+    /// 数据库表备注；无备注或当前数据库不支持时为空
+    pub comment: Option<String>,
     /// 字段列表
     pub columns: Vec<DccColumnSchemaVo>,
 }
@@ -34,4 +36,6 @@ pub struct DccColumnSchemaVo {
     pub name: String,
     /// 数据库原始类型
     pub data_type: String,
+    /// 字段备注；无备注或当前数据库不支持时为空
+    pub comment: Option<String>,
 }

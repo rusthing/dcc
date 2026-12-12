@@ -1,7 +1,9 @@
 import { fileURLToPath, URL } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { federation } from '@module-federation/vite';
+import { scopeUtilities } from './vite-plugin-scope-utilities.mjs';
 
 /**
  * # 规范化 base
@@ -54,6 +56,8 @@ export default defineConfig(({ mode }) => {
         manifest: true,
       }),
       react(),
+      tailwindcss(),
+      scopeUtilities('.dcc-federated'),
     ],
     server: {
       port: 5177,
@@ -68,12 +72,25 @@ export default defineConfig(({ mode }) => {
           target: msgProxyTarget,
           changeOrigin: true,
         },
+        '/adm': {
+          target: env.VITE_ADM_PROXY_TARGET?.trim() || 'http://127.0.0.1:9007',
+          changeOrigin: true,
+        },
+        '/adm-rs-svr': {
+          target: env.VITE_ADM_PROXY_TARGET?.trim() || 'http://127.0.0.1:9007',
+          changeOrigin: true,
+          rewrite: (path) => path.replace(/^\/adm-rs-svr/, ''),
+        },
       },
     },
     build: {
       outDir: 'dist',
       sourcemap: false,
-      chunkSizeWarningLimit: 1400,
+      chunkSizeWarningLimit: 1600,
+    },
+    test: {
+      environment: 'node',
+      include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
     },
   };
 });

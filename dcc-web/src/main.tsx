@@ -1,35 +1,39 @@
-/**
- * # 应用入口
- */
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter, HashRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AuthProvider } from "@/auth/AuthContext";
+import { AuditDialogHost } from "@/components/ui/compat";
+import { ConfirmProvider, ToastProvider } from "@/components/ui/overlay";
+import App from "@/App";
+import "@/app-navigation";
+import "./styles.css";
+import "./styles/global.css";
 
-import { App as AntdApp, ConfigProvider } from 'antd';
-import zhCN from 'antd/locale/zh_CN';
-import React from 'react';
-import ReactDOM from 'react-dom/client';
-import { BrowserRouter } from 'react-router-dom';
-import 'dayjs/locale/zh-cn';
-import App from './App';
-import './styles/global.css';
+const basename = import.meta.env.BASE_URL.replace(/\/$/, "") || "/";
+const useHashRouter = import.meta.env.VITE_ROUTER === "hash";
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: 1, staleTime: 10_000, refetchOnWindowFocus: false } },
+});
 
-const container = document.getElementById('root');
-if (!container) {
-  throw new Error('找不到挂载节点 #root');
-}
-
-/** 路由前缀取 Vite `base`，去掉末尾斜杠；根路径部署时为空串 */
-const BASENAME = import.meta.env.BASE_URL.replace(/\/+$/, '') || '/';
-
-ReactDOM.createRoot(container).render(
-  <React.StrictMode>
-    <ConfigProvider
-      locale={zhCN}
-      theme={{ token: { colorPrimary: '#1677ff', borderRadius: 6 } }}
-    >
-      <AntdApp>
-        <BrowserRouter basename={BASENAME}>
+const tree = (
+  <QueryClientProvider client={queryClient}>
+    <AuthProvider>
+      <ToastProvider>
+        <ConfirmProvider>
           <App />
-        </BrowserRouter>
-      </AntdApp>
-    </ConfigProvider>
-  </React.StrictMode>,
+          <AuditDialogHost />
+        </ConfirmProvider>
+      </ToastProvider>
+    </AuthProvider>
+  </QueryClientProvider>
+);
+
+const root = document.getElementById("root") as HTMLElement;
+root.classList.add("dcc-federated");
+
+createRoot(root).render(
+  <StrictMode>
+    {useHashRouter ? <HashRouter>{tree}</HashRouter> : <BrowserRouter basename={basename}>{tree}</BrowserRouter>}
+  </StrictMode>,
 );

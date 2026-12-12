@@ -1,0 +1,54 @@
+import type { ComponentType } from "react";
+import Dashboard from "@/pages/Dashboard";
+import CheckGroupPage from "@/pages/check-groups";
+import CheckItemPage from "@/pages/check-items";
+import DatasourcePage from "@/pages/datasources";
+import NotifyPage from "@/pages/notify";
+import RunPage from "@/pages/runs";
+
+/** 全部菜单 cp、直达地址与旧 component 别名的唯一登记处。 */
+export const PAGE_COMPONENTS: Record<string, ComponentType> = {
+  overview: Dashboard,
+  datasources: DatasourcePage,
+  "check-groups": CheckGroupPage,
+  "check-items": CheckItemPage,
+  notify: NotifyPage,
+  runs: RunPage,
+};
+
+/** 页面主查询使用真实 GET URN；根资源 URN 可覆盖其 page/tree 子资源授权。 */
+export const PAGE_PERMS: Record<string, string> = {
+  datasources: "GET:/dcc/datasource/page",
+  "check-groups": "GET:/dcc/check-group/tree",
+  "check-items": "GET:/dcc/check-item/page-by-group",
+  runs: "GET:/dcc/check-run/page",
+};
+
+/** 聚合页与跨服务通知页没有单一 dcc 列表 URN，明确记录实际依赖与补齐条件。 */
+export const PAGE_PERM_EXCEPTIONS: Record<string, string> = {
+  overview: "聚合看板读取 GET:/dcc/check-item/overview、GET:/dcc/check-run/page、GET:/dcc/check-item/list；无独立 overview 页面 URN，新增统计卡片时复核",
+  notify: "通知目标是 msg-svr 的 /msg/message、/msg/message-target、/msg/message-target-channel、/msg/target-category、/msg/target-category-channel 与 /msg/channel 查询，dcc route.jsonl 不含这些跨服务 URN；复核：msg 菜单/权限清单或网关提供统一页面授权时",
+};
+
+/** 后端菜单未及时下发时仍保留直达入口；path 为去掉前导斜杠的路由。 */
+export const STATIC_ROUTES: Array<{ path: string; component: string }> = [
+  { path: "datasources", component: "datasources" },
+  { path: "check-groups", component: "check-groups" },
+  { path: "check-items", component: "check-items" },
+  { path: "notify", component: "notify" },
+  { path: "runs", component: "runs" },
+];
+
+export const LEGACY_COMPONENT_ALIASES: Record<string, string> = {};
+
+/** 旧书签地址只在有明确历史证据时登记；当前六个 path 均为现行地址。 */
+export const LEGACY_PATH_REDIRECTS: Record<string, string> = {};
+
+export function resolveComponent(component?: string): ComponentType | undefined {
+  if (!component) return undefined;
+  return PAGE_COMPONENTS[component] ?? PAGE_COMPONENTS[LEGACY_COMPONENT_ALIASES[component]];
+}
+
+export function isRegisteredComponent(component?: string): boolean {
+  return Boolean(resolveComponent(component));
+}

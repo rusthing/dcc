@@ -5,8 +5,8 @@
  * 主机/端口/库名，试连是验证「改完还能不能连上」的入口。启停直接在状态列切换。
  */
 
-import { PlusOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Card, Input, Popconfirm, Space, Switch, Tag, Typography } from 'antd';
+import { Plus } from 'lucide-react';
+import { Alert, App, Button, Card, Input, Space, Switch, Tag, Typography, useAuditConfirm } from '@/components/ui/compat';
 import { useState } from 'react';
 import { datasourceApi } from '../../api/datasource';
 import type { DatasourceKind, DccDatasourceVo } from '../../api/types';
@@ -31,6 +31,7 @@ function addressOf(record: DccDatasourceVo): string {
 
 export default function DatasourcePage() {
   const { message } = App.useApp();
+  const auditConfirm = useAuditConfirm();
   const [keyword, setKeyword] = useState('');
   const page = usePaged<DccDatasourceVo>(datasourceApi.page, {}, 10);
   const [editing, setEditing] = useState<DccDatasourceVo | null>(null);
@@ -127,7 +128,7 @@ export default function DatasourcePage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
     <Card
-      className="dcc-card"
+      className="dcc-card dcc-fill-card"
       style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
       styles={{ body: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' } }}
     >
@@ -143,7 +144,7 @@ export default function DatasourcePage() {
             onSearch={(value) => page.search({ _keyword: value.trim() || undefined })}
           />
         </Space>
-        <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增数据源</Button>
+        <Button type="primary" icon={<Plus />} onClick={openCreate}>新增数据源</Button>
       </div>
 
       <SpecTable<DccDatasourceVo>
@@ -197,13 +198,17 @@ export default function DatasourcePage() {
           {
             title: '操作',
             width: 220,
+            fixed: 'right',
             render: (_, record) => (
               <Space size={4}>
                 <Button size="small" loading={testingId === record.id} onClick={() => void testConnection(record)}>试连</Button>
                 <Button size="small" onClick={() => openEdit(record)}>编辑</Button>
-                <Popconfirm title={`删除数据源 ${record.name}？`} description="引用它的检查项会执行失败" onConfirm={() => void remove(record)}>
-                  <Button size="small" danger>删除</Button>
-                </Popconfirm>
+                <Button size="small" danger onClick={() => void auditConfirm({
+                  title: `删除数据源 ${record.name}？`,
+                  content: '引用它的检查项会执行失败。请输入审核口令确认删除。',
+                  okText: '删除',
+                  onOk: () => remove(record),
+                }).catch((error) => message.error(error instanceof Error ? error.message : String(error)))}>删除</Button>
               </Space>
             ),
           },

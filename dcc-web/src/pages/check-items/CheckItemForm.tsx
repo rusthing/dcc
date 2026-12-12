@@ -18,24 +18,10 @@
  * SQL 共用同一个 checkSql。通知目标是全局配置，在独立页面维护。
  */
 
-import { PlayCircleOutlined } from '@ant-design/icons';
-import {
-  Alert,
-  Button,
-  Col,
-  Divider,
-  Form,
-  Input,
-  InputNumber,
-  Row,
-  Select,
-  Space,
-  Steps,
-  TreeSelect,
-  Typography,
-} from 'antd';
-import { Modal } from '../../lib/federated-overlay';
-import type { TreeSelectProps } from 'antd';
+import { PlayCircle } from 'lucide-react';
+import { Alert, Button, Col, Divider, Form, Input, InputNumber, Row, Select, Space, Steps, TreeSelect, Typography } from '@/components/ui/compat';
+import { Modal } from '@/components/ui/compat';
+import type { TreeSelectProps } from '@/components/ui/compat';
 import { useEffect, useRef, useState } from 'react';
 import type {
   CompareOp,
@@ -217,7 +203,7 @@ export function CheckItemFormModal({
   const currentIndex = STEPS.findIndex((step) => step.key === activeStep);
   const isLast = currentIndex === STEPS.length - 1;
 
-  const datasourceId = Form.useWatch('datasourceId', form);
+  const datasourceId = Form.useWatch('datasourceId', form) as string | undefined;
   const expectKind = Form.useWatch('expectKind', form) as ExpectKind | undefined;
   const ruleValues = Form.useWatch('rule', form) as RuleFormValues | undefined;
   const checkSqlWatch = Form.useWatch('checkSql', form) as string | undefined;
@@ -276,7 +262,7 @@ export function CheckItemFormModal({
     query: QueryModel;
     timeFormat?: TimeFormat;
   }) => {
-    const previousSql = form.getFieldValue('checkSql') ?? '';
+    const previousSql = form.getFieldValue<string>('checkSql') ?? '';
     const previousTimeFormat = form.getFieldValue(['rule', 'timeFormat']) as
       | TimeFormat
       | undefined;
@@ -294,7 +280,7 @@ export function CheckItemFormModal({
   };
 
   const handleExpectedApply = (payload: { sql: string; query: QueryModel }) => {
-    const previousSql = form.getFieldValue(['rule', 'expectSql']) ?? expectedSqlRef.current;
+    const previousSql = form.getFieldValue<string>(['rule', 'expectSql']) ?? expectedSqlRef.current;
     form.setFieldValue(['rule', 'expectSql'], payload.sql);
     expectedSqlRef.current = payload.sql;
     expectedQueryRef.current = payload.query;
@@ -304,7 +290,7 @@ export function CheckItemFormModal({
   /** 离开取数步、保存和试跑前调用：图形未应用时先应用，绝不用旧 SQL 冒充草稿。 */
   const ensureMainApplied = (): boolean => {
     const mode = mainEditorRef.current?.getMode() ?? 'sql';
-    const currentSql = form.getFieldValue('checkSql') ?? '';
+    const currentSql = form.getFieldValue<string>('checkSql') ?? '';
     if (mode === 'visual') {
       const payload = mainEditorRef.current?.apply() ?? null;
       if (!payload) {
@@ -329,7 +315,7 @@ export function CheckItemFormModal({
     if (kind !== 4) return true;
     const mode = expectedEditorRef.current?.getMode() ?? 'sql';
     const currentSql =
-      form.getFieldValue(['rule', 'expectSql']) ?? expectedSqlRef.current ?? '';
+      form.getFieldValue<string>(['rule', 'expectSql']) ?? expectedSqlRef.current ?? '';
     if (mode === 'visual') {
       const payload = expectedEditorRef.current?.apply() ?? null;
       if (!payload) {
@@ -390,7 +376,7 @@ export function CheckItemFormModal({
         kind === 4
           ? expectedQueryRef.current
             ? null
-            : (form.getFieldValue(['rule', 'expectSql']) ?? expectedSqlRef.current ?? '')
+            : (form.getFieldValue<string>(['rule', 'expectSql']) ?? expectedSqlRef.current ?? '')
           : undefined;
       const json = serializeSnapshot(mainQuery, {
         expected: kind === 4 ? (expectedQueryRef.current ?? null) : undefined,
@@ -571,10 +557,28 @@ export function CheckItemFormModal({
     }
   }, [editorReady, editorMounted, source, datasources, datasourceId, expectKind]);
 
-  // 切换步骤后把弹窗正文滚回顶部，否则会沿用上一屏的滚动位置
+  // 当前 kit Modal 的正文没有业务类；只给本表单所在对话框补布局作用域，
+  // 关闭时移除，不改公共 Modal，也不影响其它弹窗。
   useEffect(() => {
-    const body = bodyRef.current?.closest('.ant-modal-body');
-    if (body instanceof HTMLElement) body.scrollTop = 0;
+    if (!open) return;
+    const form = bodyRef.current?.closest('form');
+    const dialog = form?.closest('[role="dialog"]');
+    const dialogBody = form?.parentElement;
+    const overlay = dialog?.parentElement;
+    if (!(dialog instanceof HTMLElement) || !(dialogBody instanceof HTMLElement)) return;
+    dialog.classList.add('dcc-check-item-dialog');
+    dialogBody.classList.add('dcc-check-item-dialog-body');
+    if (overlay instanceof HTMLElement) overlay.classList.add('dcc-check-item-overlay');
+    return () => {
+      dialog.classList.remove('dcc-check-item-dialog');
+      dialogBody.classList.remove('dcc-check-item-dialog-body');
+      if (overlay instanceof HTMLElement) overlay.classList.remove('dcc-check-item-overlay');
+    };
+  }, [open]);
+
+  // 切换步骤后只重置统一内容滚动区；头部、步骤条和底部按钮栏保持不动。
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [activeStep]);
 
   /** 只校验当前步骤：合格才能往前走，不合格停在原地 */
@@ -743,14 +747,14 @@ export function CheckItemFormModal({
   return (
     <Modal
       open={open}
-      width={920}
+      width="w-full max-w-[920px]"
       title={copyFrom ? `复制新建 · 源规则：${copyFrom.name}` : editing ? `编辑检查项 · ${editing.name}` : '新增检查项'}
       destroyOnHidden
       onCancel={onCancel}
       footer={
         <div className="dcc-wizard-footer">
           <Button onClick={onCancel}>取消</Button>
-          <Space size="middle">
+          <Space size={16}>
             <Typography.Text type="secondary">
               第 {currentIndex + 1} / {STEPS.length} 步 · {STEPS[currentIndex].title}
             </Typography.Text>
@@ -780,6 +784,7 @@ export function CheckItemFormModal({
     >
       <Form
         form={form}
+        className="dcc-check-item-form flex min-h-0 flex-1 flex-col"
         layout="vertical"
         onFinish={finish}
         onFinishFailed={({ errorFields }) => {
@@ -803,7 +808,7 @@ export function CheckItemFormModal({
           className="dcc-wizard-steps"
         />
 
-        <div ref={bodyRef}>
+        <div ref={bodyRef} className="dcc-wizard-body min-h-0 flex-1 overflow-y-auto">
           {ruleError && activeStep !== 'basic' && (
             <Alert
               type="warning"
@@ -1115,7 +1120,7 @@ export function CheckItemFormModal({
               试跑确认
             </Divider>
             <Space wrap>
-              <Button icon={<PlayCircleOutlined />} loading={testing} onClick={() => void runDraftTest()}>
+              <Button icon={<PlayCircle />} loading={testing} onClick={() => void runDraftTest()}>
                 试跑当前配置
               </Button>
               <Typography.Text type="secondary">

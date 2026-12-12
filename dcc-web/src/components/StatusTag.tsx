@@ -1,4 +1,4 @@
-import { Tag } from 'antd';
+import { Tag } from '@/components/ui/compat';
 import type { CheckStatus } from '../api/types';
 import { STATUS_COLOR, STATUS_LABEL } from '../dic';
 

@@ -4,7 +4,7 @@
  * 想让多项共用同一组人，用页面里的「复制到其它检查项」一次套用。
  */
 
-import { Card, Typography } from 'antd';
+import { Card, Typography } from '@/components/ui/compat';
 import { NotifyTargets } from './NotifyTargets';
 
 export default function NotifyPage() {

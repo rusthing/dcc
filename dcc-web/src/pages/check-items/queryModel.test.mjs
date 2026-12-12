@@ -8,9 +8,11 @@ import createQuery, {
   createDefaultQuery,
   createSnapshot,
   deserializeSnapshot,
+  inferSourceOutputColumns,
   parseLegacySql,
   serializeSnapshot,
   validate,
+  validateSourceSql,
 } from './queryModel.ts';
 
 const ref = (table, column) => ({ table, column });
@@ -564,6 +566,133 @@ test('AC-4：含 JOIN/嵌套/聚合/排序及 rowset 双侧配置的快照完整
   first.result.orderBy = [{ field: ref('p', 'UPDATE_TIMESTAMP'), direction: 'asc' }];
   const firstRestored = roundtripSnapshot(first);
   assert.deepEqual(firstRestored.query.result.orderBy, first.result.orderBy);
+});
+
+test('SQL 数据集：原查询作为派生表保留，支持外层过滤、JOIN 和快照恢复', () => {
+  const sourceSql = `with latest as (
+    select NAME, VALUE, UPDATED_AT from RAW_STATUS where ENABLED = 1
+  ) select NAME as DEVICE_NAME, VALUE, UPDATED_AT from latest`;
+  const query = validQuery(0, 0);
+  query.keepSourceProjection = true;
+  query.result = { kind: 'exists', columns: [], distinct: false, castText: false };
+  query.mainTable = {
+    source: 'sql', name: 'SQL_DATASET', alias: 't0', sourceSql,
+    outputColumns: ['DEVICE_NAME', 'VALUE', 'UPDATED_AT'],
+  };
+  query.filter = group('and', [condition('t0', 'VALUE', 'gt', value(10, 'number'))]);
+  const generated = okSql(query, { kind: 0 }).sql;
+  assert.match(generated, /^select "t0"\.\* from \(/);
+  assert.ok(generated.includes(sourceSql));
+  assert.match(generated, /\) as "t0" where "t0"\."VALUE" > 10$/);
+
+  const restored = roundtripSnapshot(query).query;
+  assert.equal(restored.mainTable.sourceSql, sourceSql);
+  assert.deepEqual(restored.mainTable.outputColumns, ['DEVICE_NAME', 'VALUE', 'UPDATED_AT']);
+  assert.equal(okSql(restored).sql, generated);
+
+  const withJoin = structuredClone(query);
+  withJoin.keepSourceProjection = false;
+  withJoin.result = {
+    kind: 'exists', distinct: true, castText: false,
+    columns: [
+      { ...ref('t0', 'DEVICE_NAME'), outputAlias: '设备名称' },
+      { ...ref('g', 'GROUP_NAME'), outputAlias: '分组名称' },
+    ],
+  };
+  withJoin.joins = [{
+    type: 'left', name: 'GROUPS', alias: 'g',
+    on: [{ left: ref('t0', 'DEVICE_NAME'), right: ref('g', 'DEVICE_NAME') }],
+  }];
+  const joinSql = okSql(withJoin, {
+    kind: 1,
+    schema: { tables: [{ name: 'GROUPS', columns: ['DEVICE_NAME', 'GROUP_NAME'] }] },
+  }).sql;
+  assert.match(joinSql, /select distinct `t0`\.`DEVICE_NAME` as `设备名称`, `g`\.`GROUP_NAME` as `分组名称`/);
+  assert.match(joinSql, /left join `GROUPS` as `g` on `t0`\.`DEVICE_NAME` = `g`\.`DEVICE_NAME`/);
+
+  const oldSnapshot = createDefaultQuery(0, 0);
+  const oldResult = deserializeSnapshot(JSON.stringify(oldSnapshot));
+  assert.equal(oldResult.ok, true);
+  assert.equal(oldResult.query.mainTable.source, undefined);
+  assert.equal(oldResult.query.keepSourceProjection, undefined);
+});
+
+test('SQL 数据集：拒绝额外语句并保守推断简单输出别名', () => {
+  assert.equal(validateSourceSql('select * from T'), null);
+  assert.equal(validateSourceSql('select * from T;'), null);
+  assert.match(validateSourceSql('select * from T; delete from T'), /只能包含一条查询/);
+  assert.match(validateSourceSql("select ';' as X from T; drop table T"), /只能包含一条查询/);
+  assert.match(validateSourceSql('update T set A = 1'), /SELECT 或 WITH/);
+  assert.match(validateSourceSql('select * from (select 1'), /括号不配对/);
+
+  const columns = inferSourceOutputColumns(
+    "select NAME as DEVICE_NAME, VALUE, round(AVG(X), 2) as AVG_VALUE, T.Title from T",
+  );
+  assert.deepEqual(columns, ['DEVICE_NAME', 'VALUE', 'AVG_VALUE', 'Title']);
+  assert.deepEqual(inferSourceOutputColumns('select A ID, B as NAME from T'), ['ID', 'NAME']);
+  assert.deepEqual(
+    inferSourceOutputColumns('select t0.NAME, VALUE, round(X, 2) from T', 1),
+    ['NAME', 'VALUE'],
+  );
+  assert.deepEqual(
+    inferSourceOutputColumns('select NAME as DEVICE_NAME from T', 0),
+    ['device_name'],
+  );
+});
+
+test('SQLite 实跑：SQL 数据集保留内部聚合，外层过滤作用于派生结果', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  db.exec('create table RAW_STATUS (NAME text, VALUE numeric, ENABLED integer)');
+  const insert = db.prepare('insert into RAW_STATUS values (?, ?, 1)');
+  insert.run('A', 5);
+  insert.run('A', 15);
+  insert.run('B', 20);
+
+  const query = validQuery(0, 3);
+  query.expectKind = 0;
+  query.keepSourceProjection = true;
+  query.result = { kind: 'exists', columns: [], distinct: false, castText: false };
+  query.mainTable = {
+    source: 'sql', name: 'SQL_DATASET', alias: 't0',
+    sourceSql: 'select NAME as DEVICE_NAME, max(VALUE) as MAX_VALUE from RAW_STATUS group by NAME',
+    outputColumns: ['DEVICE_NAME', 'MAX_VALUE'],
+  };
+  query.filter = group('and', [condition('t0', 'MAX_VALUE', 'gt', value(10, 'number'))]);
+  const sql = okSql(query, { kind: 3 }).sql;
+  const rows = db.prepare(sql).all().map((row) => ({ ...row }));
+  assert.deepEqual(rows, [
+    { DEVICE_NAME: 'A', MAX_VALUE: 15 },
+    { DEVICE_NAME: 'B', MAX_VALUE: 20 },
+  ]);
+  db.close();
+});
+
+test('多字段排序与 exists 输出别名按顺序生成', () => {
+  const query = validQuery(1, 2);
+  query.result.orderBy = [
+    { field: ref('p', 'GROUP_ID'), direction: 'asc' },
+    { field: ref('p', 'UPDATED_AT'), direction: 'desc' },
+  ];
+  query.result.limit = 1;
+  const sql = okSql(query).sql;
+  assert.match(sql, /order by `p`\.`GROUP_ID` asc, `p`\.`UPDATED_AT` desc limit 1$/);
+});
+
+test('SQL 数据集：输出列未声明或重复时阻止错误字段进入执行 SQL', () => {
+  const query = validQuery(0, 0);
+  query.mainTable = {
+    source: 'sql', name: 'SQL_DATASET', alias: 't0', sourceSql: 'select A from T', outputColumns: ['A'],
+  };
+  query.result = { kind: 'exists', columns: [{ ...ref('t0', 'B') }], castText: false };
+  const unknown = buildSql(query);
+  assert.equal(unknown.valid, false);
+  assert.match(unknown.errors.join('\n'), /不存在于已提供的表结构/);
+
+  query.mainTable.outputColumns = ['A', 'A'];
+  const duplicate = validate(query);
+  assert.equal(duplicate.valid, false);
+  assert.match(duplicate.errors.join('\n'), /输出列「A」重复/);
 });
 
 test('Review I-2：MySQL 注释边界与未知反斜杠转义不得被猜测性回填', () => {

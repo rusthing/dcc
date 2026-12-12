@@ -12,7 +12,7 @@ use anyhow::anyhow;
 use robotech::dao::DaoError;
 use robotech::db::get_db_conn;
 use robotech::macros::svc;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::dic::DatasourceKind;
 use crate::dto::DccDatasourceTestDraftDto;
@@ -283,6 +283,8 @@ impl DccDatasourceSvc {
 
         // key = (schema, table)，value = 字段；BTreeMap 让返回顺序稳定
         let mut tables: BTreeMap<(String, String), Vec<DccColumnSchemaVo>> = BTreeMap::new();
+        let mut table_comments: BTreeMap<(String, String), String> = BTreeMap::new();
+        let mut column_comments: BTreeMap<(String, String, String), String> = BTreeMap::new();
 
         match kind {
             DatasourceKind::Postgres => {
@@ -305,6 +307,7 @@ impl DccDatasourceSvc {
                         .push(DccColumnSchemaVo {
                             name: column,
                             data_type,
+                            comment: None,
                         });
                 }
             }
@@ -332,6 +335,7 @@ impl DccDatasourceSvc {
                         .push(DccColumnSchemaVo {
                             name: column,
                             data_type,
+                            comment: None,
                         });
                 }
             }
@@ -366,19 +370,101 @@ impl DccDatasourceSvc {
                     for col in columns {
                         let name = col.text_by_name("name").unwrap_or_default();
                         let data_type = col.text_by_name("type").unwrap_or_default();
-                        cols.push(DccColumnSchemaVo { name, data_type });
+                        cols.push(DccColumnSchemaVo {
+                            name,
+                            data_type,
+                            comment: None,
+                        });
                     }
                     tables.insert((String::new(), table), cols);
                 }
             }
         }
 
+        if kind != DatasourceKind::Sqlite {
+            let (table_sql, column_sql) = if kind == DatasourceKind::Postgres {
+                (
+                    "select n.nspname as table_schema, c.relname as table_name, \
+                            obj_description(c.oid, 'pg_class') as comment \
+                     from pg_class c \
+                     join pg_namespace n on n.oid = c.relnamespace \
+                     where c.relkind in ('r', 'p', 'v') \
+                       and n.nspname not in ('pg_catalog', 'information_schema')",
+                    "select n.nspname as table_schema, c.relname as table_name, \
+                            a.attname as column_name, col_description(c.oid, a.attnum) as comment \
+                     from pg_attribute a \
+                     join pg_class c on c.oid = a.attrelid \
+                     join pg_namespace n on n.oid = c.relnamespace \
+                     where a.attnum > 0 and not a.attisdropped \
+                       and c.relkind in ('r', 'p', 'v') \
+                       and n.nspname not in ('pg_catalog', 'information_schema')",
+                )
+            } else {
+                (
+                    "select table_schema, table_name, table_comment as comment \
+                     from information_schema.tables \
+                     where table_schema = database()",
+                    "select table_schema, table_name, column_name, column_comment as comment \
+                     from information_schema.columns \
+                     where table_schema = database()",
+                )
+            };
+
+            match pool.fetch_all(table_sql).await {
+                Ok(rows) => {
+                    for row in rows {
+                        if let (Some(schema), Some(table), Some(comment)) = (
+                            row.text_by_name("table_schema"),
+                            row.text_by_name("table_name"),
+                            row.text_by_name("comment"),
+                        ) {
+                            if !comment.trim().is_empty() {
+                                table_comments.insert((schema, table), comment);
+                            }
+                        }
+                    }
+                }
+                Err(error) => warn!("数据源<{}>读取表备注失败，将仅显示表名: {error}", ds.name),
+            }
+
+            match pool.fetch_all(column_sql).await {
+                Ok(rows) => {
+                    for row in rows {
+                        if let (Some(schema), Some(table), Some(column), Some(comment)) = (
+                            row.text_by_name("table_schema"),
+                            row.text_by_name("table_name"),
+                            row.text_by_name("column_name"),
+                            row.text_by_name("comment"),
+                        ) {
+                            if !comment.trim().is_empty() {
+                                column_comments.insert((schema, table, column), comment);
+                            }
+                        }
+                    }
+                }
+                Err(error) => warn!(
+                    "数据源<{}>读取字段备注失败，将仅显示字段名和类型: {error}",
+                    ds.name
+                ),
+            }
+        }
+
         let tables: Vec<DccTableSchemaVo> = tables
             .into_iter()
-            .map(|((schema, name), columns)| DccTableSchemaVo {
-                schema,
-                name,
-                columns,
+            .map(|((schema, name), mut columns)| {
+                for column in &mut columns {
+                    column.comment = column_comments.remove(&(
+                        schema.clone(),
+                        name.clone(),
+                        column.name.clone(),
+                    ));
+                }
+                DccTableSchemaVo {
+                    comment: table_comments.remove(&(schema.clone(), name.clone())),
+                    schema,
+                    name,
+                    columns,
+                }
             })
             .collect();
         Ok(

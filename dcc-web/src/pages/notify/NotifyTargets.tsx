@@ -11,8 +11,8 @@
  */
 
 import { SpecTable } from '../../components/SpecTable';
-import { App, Alert, Button, Checkbox, Empty, Form, Input, Popconfirm, Select, Space, Tag, Typography } from 'antd';
-import { Modal } from '../../lib/federated-overlay';
+import { App, Alert, Button, Checkbox, Empty, Form, Input, Select, Space, Tag, Typography, useAuditConfirm } from '@/components/ui/compat';
+import { Modal } from '@/components/ui/compat';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { checkItemApi } from '../../api/check-item';
 import {
@@ -34,6 +34,7 @@ interface FormValues {
 
 export function NotifyTargets() {
   const { message: toast } = App.useApp();
+  const auditConfirm = useAuditConfirm();
   const [form] = Form.useForm<FormValues>();
   const [items, setItems] = useState<DccCheckItemVo[]>([]);
   const [itemId, setItemId] = useState<string>('');
@@ -358,12 +359,16 @@ export function NotifyTargets() {
               {
                 title: '操作',
                 width: 140,
+                fixed: 'right',
                 render: (_, row) => (
                   <Space size={4}>
                     <Button size="small" onClick={() => openEdit(row)}>编辑</Button>
-                    <Popconfirm title="确认删除这个消息目标？" description="删除后立即生效，这一项的报警会少一个接收目标。" onConfirm={() => void removeTarget(row)}>
-                      <Button size="small" danger>删除</Button>
-                    </Popconfirm>
+                    <Button size="small" danger onClick={() => void auditConfirm({
+                      title: '确认删除这个消息目标？',
+                      content: '删除后立即生效，这一项的报警会少一个接收目标。请输入审核口令。',
+                      okText: '删除',
+                      onOk: () => removeTarget(row),
+                    }).catch((error) => toast.error(error instanceof Error ? error.message : String(error)))}>删除</Button>
                   </Space>
                 ),
               },

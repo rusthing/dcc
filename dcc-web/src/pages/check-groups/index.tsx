@@ -8,17 +8,11 @@
  * 服务端维护的 treeCode 决定，前端不提供手工排序。
  */
 
-import {
-  DeleteOutlined,
-  EditOutlined,
-  PlusOutlined,
-  ReloadOutlined,
-  SearchOutlined,
-} from '@ant-design/icons';
-import { App, Button, Card, Empty, Form, Input, Popconfirm, Space, Tag, Tree, TreeSelect, Typography } from 'antd';
-import { Modal } from '../../lib/federated-overlay';
-import type { TreeSelectProps } from 'antd';
-import type { DataNode } from 'antd/es/tree';
+import { Plus, RefreshCw, Trash2, Pencil, Search } from 'lucide-react';
+import { App, Button, Card, Empty, Form, Input, Space, Tag, Tree, TreeSelect, Typography, useAuditConfirm } from '@/components/ui/compat';
+import { Modal } from '@/components/ui/compat';
+import type { TreeSelectProps } from '@/components/ui/compat';
+import type { LegacyTreeNode as DataNode } from '@/components/ui/compat';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { checkGroupApi } from '../../api/check-group';
 import type { DccCheckGroupInput, DccCheckGroupTreeVo } from '../../api/types';
@@ -53,6 +47,7 @@ function filterTree(list: DccCheckGroupTreeVo[], keyword: string): DccCheckGroup
 
 export default function CheckGroupPage() {
   const { message } = App.useApp();
+  const auditConfirm = useAuditConfirm();
   const [tree, setTree] = useState<DccCheckGroupTreeVo[]>([]);
   const [loading, setLoading] = useState(false);
   const [keyword, setKeyword] = useState('');
@@ -171,21 +166,19 @@ export default function CheckGroupPage() {
               <Typography.Text type="secondary" className="dcc-mono">
                 {node.treeCode}
               </Typography.Text>
-              <Button size="small" type="text" icon={<PlusOutlined />} onClick={() => openCreate(byCode.get(node.treeCode) ?? null)}>
+              <Button size="small" type="text" icon={<Plus />} onClick={() => openCreate(byCode.get(node.treeCode) ?? null)}>
                 子组
               </Button>
-              <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(byCode.get(node.treeCode) as FlatGroup)}>
+              <Button size="small" type="text" icon={<Pencil />} onClick={() => openEdit(byCode.get(node.treeCode) as FlatGroup)}>
                 编辑
               </Button>
-              <Popconfirm
-                title={`删除「${node.name}」？`}
-                description="会连同整棵子树一起删除；子树里有检查项时服务端会拒绝。"
-                okText="删除"
-                okButtonProps={{ danger: true }}
-                onConfirm={() => void remove(byCode.get(node.treeCode) as FlatGroup)}
-              >
-                <Button size="small" type="text" danger icon={<DeleteOutlined />} />
-              </Popconfirm>
+              <Button size="small" type="text" danger icon={<Trash2 />} aria-label={`删除分组 ${node.name}`}
+                onClick={() => void auditConfirm({
+                  title: `删除「${node.name}」？`,
+                  content: '会连同整棵子树一起删除；子树里有检查项时服务端会拒绝。请输入审核口令。',
+                  okText: '删除',
+                  onOk: () => remove(byCode.get(node.treeCode) as FlatGroup),
+                }).catch((error) => message.error(error instanceof Error ? error.message : String(error)))} />
             </span>
           </div>
         ),
@@ -212,17 +205,17 @@ export default function CheckGroupPage() {
         <Space wrap>
           <Input
             allowClear
-            prefix={<SearchOutlined />}
+            prefix={<Search />}
             placeholder="按分组名称过滤"
             style={{ width: 220 }}
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
           />
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>
+          <Button icon={<RefreshCw />} loading={loading} onClick={() => void load()}>
             刷新
           </Button>
         </Space>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreate(null)}>
+        <Button type="primary" icon={<Plus />} onClick={() => openCreate(null)}>
           新增根分组
         </Button>
       </div>

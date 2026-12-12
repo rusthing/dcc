@@ -5,8 +5,8 @@
  * 避免「页面数字和列表条数对不上」。
  */
 
-import { AlertOutlined, BellOutlined, CheckCircleOutlined, DatabaseOutlined, PauseCircleOutlined } from '@ant-design/icons';
-import { Alert, Card, Col, Row, Statistic, Tag, Typography } from 'antd';
+import { AlertTriangle, Bell, CheckCircle2, Database, PauseCircle } from 'lucide-react';
+import { Alert, Card, Col, Row, Statistic, Tag, Typography } from '@/components/ui/compat';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { checkItemApi } from '../api/check-item';
@@ -61,13 +61,13 @@ export default function Dashboard() {
       {error && <Alert type="error" showIcon message={error} className="dcc-card" />}
 
       <Row gutter={[12, 12]} className="dcc-card">
-        <Col xs={12} md={6}><Card loading={loading}><Statistic title="检查项总数" value={overview.itemTotal} prefix={<DatabaseOutlined />} /></Card></Col>
-        <Col xs={12} md={6}><Card loading={loading}><Statistic title="启用中" value={overview.itemEnabled} prefix={<CheckCircleOutlined />} /></Card></Col>
-        <Col xs={12} md={6}><Card loading={loading}><Statistic title="静默中" value={overview.silencedCount} prefix={<PauseCircleOutlined />} /></Card></Col>
-        <Col xs={12} md={6}><Card loading={loading}><Statistic title="数据源" value={overview.datasourceTotal} prefix={<DatabaseOutlined />} /></Card></Col>
-        <Col xs={12} md={8}><Card loading={loading}><Statistic title="正常" value={overview.normalCount} valueStyle={{ color: '#389e0d' }} prefix={<CheckCircleOutlined />} /></Card></Col>
-        <Col xs={12} md={8}><Card loading={loading}><Statistic title="不符合预期" value={overview.breachedCount} valueStyle={{ color: '#d4380d' }} prefix={<AlertOutlined />} /></Card></Col>
-        <Col xs={12} md={8}><Card loading={loading}><Statistic title="执行失败" value={overview.errorCount} valueStyle={{ color: '#cf1322' }} prefix={<BellOutlined />} /></Card></Col>
+        <Col xs={12} md={6} span={6}><Card loading={loading}><Statistic title="检查项总数" value={overview.itemTotal} prefix={<Database />} /></Card></Col>
+        <Col xs={12} md={6} span={6}><Card loading={loading}><Statistic title="启用中" value={overview.itemEnabled} prefix={<CheckCircle2 />} /></Card></Col>
+        <Col xs={12} md={6} span={6}><Card loading={loading}><Statistic title="静默中" value={overview.silencedCount} prefix={<PauseCircle />} /></Card></Col>
+        <Col xs={12} md={6} span={6}><Card loading={loading}><Statistic title="数据源" value={overview.datasourceTotal} prefix={<Database />} /></Card></Col>
+        <Col xs={12} md={8} span={8}><Card loading={loading}><Statistic title="正常" value={overview.normalCount} valueStyle={{ color: '#389e0d' }} prefix={<CheckCircle2 />} /></Card></Col>
+        <Col xs={12} md={8} span={8}><Card loading={loading}><Statistic title="不符合预期" value={overview.breachedCount} valueStyle={{ color: '#d4380d' }} prefix={<AlertTriangle />} /></Card></Col>
+        <Col xs={12} md={8} span={8}><Card loading={loading}><Statistic title="执行失败" value={overview.errorCount} valueStyle={{ color: '#cf1322' }} prefix={<Bell />} /></Card></Col>
       </Row>
 
       <Card
