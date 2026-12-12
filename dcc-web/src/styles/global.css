@@ -299,3 +299,599 @@ body,
   overflow-x: hidden;
   overflow-y: auto;
 }
+
+/* QueryEditor：Task 3 独立查询编辑器，所有新增样式均使用 dcc-qe- 前缀 */
+.dcc-qe {
+  --dcc-qe-border: #e8edf3;
+  --dcc-qe-muted: #667085;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  width: 100%;
+  container-type: inline-size;
+}
+
+.dcc-qe *,
+.dcc-qe *::before,
+.dcc-qe *::after {
+  box-sizing: border-box;
+}
+
+.dcc-qe button:not(:disabled),
+.dcc-qe .ant-btn:not(:disabled) {
+  cursor: pointer;
+}
+
+.dcc-qe button:disabled,
+.dcc-qe .ant-btn-disabled,
+.dcc-qe .ant-select-disabled {
+  cursor: not-allowed;
+}
+
+.dcc-qe .ant-select-disabled .ant-select-selector {
+  cursor: not-allowed;
+}
+
+.dcc-qe-mode-bar,
+.dcc-qe-status,
+.dcc-qe-section-heading,
+.dcc-qe-main-table-row,
+.dcc-qe-group-header,
+.dcc-qe-group-actions,
+.dcc-qe-join-header,
+.dcc-qe-preview-footer,
+.dcc-qe-sql-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dcc-qe-mode-bar {
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.dcc-qe-status {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.dcc-qe-status .ant-typography {
+  font-size: 12px;
+}
+
+.dcc-qe-flex-spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dcc-qe-section {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--dcc-qe-border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.dcc-qe-section-heading {
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+
+.dcc-qe-section-heading > div:not(.dcc-qe-flex-spacer) {
+  min-width: 0;
+}
+
+.dcc-qe-section-heading .ant-typography {
+  line-height: 22px;
+}
+
+.dcc-qe-section-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: #eef4ff;
+  color: #1677ff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dcc-qe-section-subtitle {
+  margin-top: 2px;
+  color: var(--dcc-qe-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.dcc-qe-section-alert {
+  margin: 8px 0 10px;
+}
+
+.dcc-qe-section-alert .ant-alert-description {
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.dcc-qe-schema-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dcc-qe-main-table-row {
+  flex-wrap: wrap;
+}
+
+.dcc-qe-main-table-select {
+  flex: 1 1 320px;
+  min-width: 220px;
+  max-width: 620px;
+}
+
+.dcc-qe-alias-tag {
+  margin-inline-end: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.dcc-qe-field-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.dcc-qe .ant-select-single .ant-select-selection-item,
+.dcc-qe .ant-select-single .ant-select-selection-placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dcc-qe-join-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.dcc-qe-join {
+  min-width: 0;
+  padding: 10px;
+  border: 1px dashed #d9e2ef;
+  border-radius: 7px;
+  background: #fbfcfe;
+}
+
+.dcc-qe-join-header {
+  flex-wrap: wrap;
+}
+
+.dcc-qe-join-type {
+  flex: 0 1 230px;
+  min-width: 190px;
+}
+
+.dcc-qe-join-table {
+  flex: 1 1 260px;
+  min-width: 200px;
+}
+
+.dcc-qe-join-keys {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+  align-items: start;
+}
+
+.dcc-qe-join-keys > .ant-typography {
+  padding-top: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.dcc-qe-join-key-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dcc-qe-join-key {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) 20px minmax(160px, 1fr) 32px;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.dcc-qe-equals {
+  color: var(--dcc-qe-muted);
+  text-align: center;
+}
+
+.dcc-qe-empty-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+}
+
+.dcc-qe-group {
+  min-width: 0;
+  margin-top: 8px;
+  padding: 9px 10px;
+  border: 1px solid #e2e8f2;
+  border-left: 3px solid #91caff;
+  border-radius: 7px;
+  background: #f8fbff;
+}
+
+.dcc-qe-group-depth-2 {
+  border-left-color: #b37feb;
+  background: #fcfaff;
+}
+
+.dcc-qe-group-header {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.dcc-qe-group-logic {
+  font-size: 12px;
+}
+
+.dcc-qe-group-children {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dcc-qe-condition {
+  min-width: 0;
+  padding: 7px;
+  border: 1px solid #edf0f5;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.dcc-qe-condition-grid {
+  display: grid;
+  grid-template-columns: minmax(165px, 1.25fr) 132px 104px minmax(220px, 2fr) 32px;
+  gap: 7px;
+  align-items: center;
+  min-width: 0;
+}
+
+.dcc-qe-operator-select,
+.dcc-qe-right-kind,
+.dcc-qe-value-type,
+.dcc-qe-relative-amount,
+.dcc-qe-relative-unit,
+.dcc-qe-relative-storage {
+  min-width: 0;
+  width: 100%;
+}
+
+.dcc-qe-right-value {
+  min-width: 0;
+}
+
+.dcc-qe-right-value > .ant-typography {
+  display: inline-block;
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+.dcc-qe-value-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dcc-qe-value-type {
+  flex: 0 0 76px;
+}
+
+.dcc-qe-value-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dcc-qe-between-line .ant-input {
+  min-width: 0;
+}
+
+.dcc-qe-between-and {
+  flex: 0 0 auto;
+  color: var(--dcc-qe-muted);
+  font-size: 12px;
+}
+
+.dcc-qe-relative-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.dcc-qe-relative-amount {
+  flex: 0 0 72px;
+}
+
+.dcc-qe-relative-unit {
+  flex: 0 0 84px;
+}
+
+.dcc-qe-relative-storage {
+  flex: 0 1 132px;
+}
+
+.dcc-qe-relative-line .ant-typography {
+  font-size: 12px;
+}
+
+.dcc-qe-group-actions {
+  flex-wrap: wrap;
+  margin-top: 9px;
+}
+
+.dcc-qe-condition-errors,
+.dcc-qe-group-errors,
+.dcc-qe-inline-errors {
+  margin-top: 6px;
+  color: #cf1322;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.dcc-qe-group-errors {
+  padding: 5px 7px;
+  border-radius: 4px;
+  background: #fff2f0;
+}
+
+.dcc-qe-result-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 10px 12px;
+  align-items: end;
+  min-width: 0;
+}
+
+.dcc-qe-result-grid > .ant-checkbox-wrapper {
+  min-height: 32px;
+}
+
+.dcc-qe-field-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.dcc-qe-field-block > .ant-typography {
+  color: #344054;
+  font-size: 12px;
+}
+
+.dcc-qe-result-wide,
+.dcc-qe-result-note {
+  grid-column: 1 / -1;
+}
+
+.dcc-qe-result-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.dcc-qe-output-alias {
+  max-width: 300px;
+}
+
+.dcc-qe-preview-section {
+  border-color: #d6e4ff;
+  background: #fbfdff;
+}
+
+.dcc-qe-sql-preview {
+  width: 100%;
+  min-height: 86px;
+  resize: vertical;
+  background: #f6f8fa;
+  color: #24292f;
+  tab-size: 2;
+}
+
+.dcc-qe-sql-preview textarea {
+  cursor: text;
+}
+
+.dcc-qe-validation-alert {
+  margin-top: 8px;
+}
+
+.dcc-qe-error-list {
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+.dcc-qe-error-list li + li {
+  margin-top: 3px;
+}
+
+.dcc-qe-preview-footer {
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.dcc-qe-sql-input {
+  min-height: 240px;
+  line-height: 1.65;
+  resize: vertical;
+}
+
+.dcc-qe-sql-input textarea {
+  font-size: 12px;
+  tab-size: 2;
+}
+
+.dcc-qe-sql-actions {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.dcc-qe-sql-actions .ant-typography {
+  flex: 1 1 300px;
+  min-width: 220px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.dcc-qe-legacy-storage {
+  flex: 0 1 260px;
+  min-width: 210px;
+}
+
+.dcc-qe-compact {
+  gap: 9px;
+}
+
+.dcc-qe-compact .dcc-qe-section {
+  padding: 9px 10px;
+}
+
+@container (max-width: 820px) {
+  .dcc-qe-condition-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px;
+    grid-template-areas:
+      'field operator remove'
+      'kind value value';
+  }
+
+  .dcc-qe-condition-grid > .dcc-qe-field-select {
+    grid-area: field;
+  }
+
+  .dcc-qe-condition-grid > .dcc-qe-operator-select {
+    grid-area: operator;
+  }
+
+  .dcc-qe-condition-grid > .dcc-qe-right-kind {
+    grid-area: kind;
+  }
+
+  .dcc-qe-condition-grid > .dcc-qe-right-value {
+    grid-area: value;
+  }
+
+  .dcc-qe-condition-grid > .ant-btn {
+    grid-area: remove;
+    justify-self: end;
+  }
+
+  .dcc-qe-join-key {
+    grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1fr);
+  }
+
+  .dcc-qe-join-key > .ant-btn {
+    grid-column: 3;
+    justify-self: end;
+  }
+
+  .dcc-qe-output-alias {
+    max-width: none;
+  }
+}
+
+@container (max-width: 560px) {
+  .dcc-qe-condition-grid {
+    grid-template-columns: minmax(0, 1fr) 32px;
+    grid-template-areas:
+      'field remove'
+      'operator operator'
+      'kind kind'
+      'value value';
+  }
+
+  .dcc-qe-value-line {
+    flex-wrap: wrap;
+  }
+
+  .dcc-qe-value-type {
+    flex: 0 0 76px;
+  }
+
+  .dcc-qe-join-keys {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dcc-qe-join-keys > .ant-typography {
+    padding-top: 0;
+  }
+
+  .dcc-qe-join-key {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dcc-qe-equals {
+    display: none;
+  }
+
+  .dcc-qe-join-key > .ant-btn {
+    grid-column: 1;
+  }
+}
+
+/* CheckItemForm 集成：返回形式紧贴数据源，期望集合与试跑结果保持独立分区 */
+.dcc-qe-kind-field .dcc-kind-field .ant-form-item {
+  margin-bottom: 8px;
+}
+
+.dcc-qe-kind-field .dcc-kind-field .dcc-form-note {
+  margin-bottom: 10px;
+}
+
+.dcc-qe-expected {
+  min-width: 0;
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid #e4e9f2;
+  border-radius: 8px;
+  background: #fbfcfe;
+}
+
+.dcc-qe-expected-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.dcc-qe-expected-heading .ant-typography-secondary {
+  font-size: 12px;
+}
+
+.dcc-qe-test-result {
+  min-width: 0;
+  margin-top: 12px;
+}

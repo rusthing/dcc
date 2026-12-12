@@ -18,17 +18,15 @@
  * SQL 共用同一个 checkSql。通知目标是全局配置，在独立页面维护。
  */
 
-import { CodeOutlined, PlayCircleOutlined } from '@ant-design/icons';
+import { PlayCircleOutlined } from '@ant-design/icons';
 import {
   Alert,
   Button,
   Col,
-  Descriptions,
   Divider,
   Form,
   Input,
   InputNumber,
-  Radio,
   Row,
   Select,
   Space,
@@ -59,9 +57,15 @@ import {
   TIME_FORMAT_OPTIONS,
   VALUE_TYPE_OPTIONS,
 } from '../../dic';
-import { JsonView } from '../../components/JsonView';
-import { StatusTag } from '../../components/StatusTag';
-import { SqlCheckBuilder } from './SqlCheckBuilder';
+import { QueryEditor, type QueryEditorHandle } from './QueryEditor';
+import { TestResultPanel } from './TestResultPanel';
+import {
+  deserializeSnapshot,
+  parseLegacySql,
+  serializeSnapshot,
+  validate,
+  type QueryModel,
+} from './queryModel';
 import {
   AGE_UNITS,
   buildExpectJson,
@@ -71,6 +75,11 @@ import {
   validateRule,
   type RuleFormValues,
 } from './rule';
+import {
+  executionSnapshotOf,
+  testKeyOf,
+  type ExecutionSnapshot,
+} from './saveGate';
 
 export interface CheckItemFormValues {
   code: string;
@@ -86,6 +95,8 @@ export interface CheckItemFormValues {
   intervalMs: number;
   timeoutMs: number;
   remark?: string;
+  /** 仅用于编辑恢复；最终提交前依据已应用的图形 refs 重新收集 */
+  queryBuilderJson?: string | null;
 }
 
 type StepKey = 'basic' | 'query' | 'judge' | 'schedule';
@@ -122,32 +133,6 @@ function toGroupTreeData(list: DccCheckGroupTreeVo[]): NonNullable<TreeSelectPro
   }));
 }
 
-/**
- * 试跑结果的配置指纹。
- *
- * 只有这几个字段真的参与试跑，所以「试跑过没有」不能靠一个布尔值：改了 SQL 却还
- * 拿着上一次的成功结果去保存，等于放行了没验证过的配置。备注、分组、周期、级别
- * 不进指纹——改它们不需要重跑。
- */
-function testKeyOf(values: {
-  datasourceId?: string | null;
-  checkSql?: string | null;
-  expectKind?: number | null;
-  rule?: RuleFormValues;
-  sampleLimit?: number | null;
-  timeoutMs?: number | null;
-}): string {
-  const kind = (values.expectKind ?? 0) as ExpectKind;
-  return JSON.stringify({
-    datasourceId: values.datasourceId ?? '',
-    checkSql: (values.checkSql ?? '').trim(),
-    expectKind: kind,
-    expectJson: buildExpectJson(kind, values.rule ?? {}),
-    sampleLimit: values.sampleLimit ?? 20,
-    timeoutMs: Number(values.timeoutMs ?? 10000),
-  });
-}
-
 export function toCheckItemInput(
   values: CheckItemFormValues,
   editing: DccCheckItemVo | null,
@@ -168,6 +153,8 @@ export function toCheckItemInput(
     timeoutMs: String(values.timeoutMs),
     enabled: editing?.enabled ?? true,
     remark: values.remark?.trim() || null,
+    // 新增和修改都显式传 null：纯手写或快照失效时清除旧 AST，避免与 SQL 错位。
+    queryBuilderJson: values.queryBuilderJson ?? null,
   };
   if (!editing) return { add: base };
   return { modify: { ...base, id: editing.id } };
@@ -176,6 +163,7 @@ export function toCheckItemInput(
 export function CheckItemFormModal({
   open,
   editing,
+  copyFrom,
   datasources,
   groupTree,
   tickMs,
@@ -185,6 +173,8 @@ export function CheckItemFormModal({
 }: {
   open: boolean;
   editing: DccCheckItemVo | null;
+  /** 从已有规则复制出一条新规则；与 editing 互斥，提交时走 add。 */
+  copyFrom?: DccCheckItemVo | null;
   datasources: DccDatasourceVo[];
   /** 树形分组，供 TreeSelect 选择 */
   groupTree: DccCheckGroupTreeVo[];
@@ -196,18 +186,33 @@ export function CheckItemFormModal({
 }) {
   const [form] = Form.useForm<CheckItemFormValues>();
   const [activeStep, setActiveStep] = useState<StepKey>('basic');
-  const [queryMode, setQueryMode] = useState<'builder' | 'sql'>('builder');
-  const [builderVisited, setBuilderVisited] = useState(true);
   const [ruleError, setRuleError] = useState<string | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<DccCheckTestVo | null>(null);
   /** 最近一次成功试跑时的配置指纹，与 testKeyOf 比对判断是否失效 */
   const [testedKey, setTestedKey] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
+  const [editorEpoch, setEditorEpoch] = useState(0);
+  const [editorReady, setEditorReady] = useState(false);
+  const [editorMounted, setEditorMounted] = useState(false);
+  const [editorInit, setEditorInit] = useState<{
+    mainQuery: QueryModel | null;
+    expectedQuery: QueryModel | null;
+  }>({ mainQuery: null, expectedQuery: null });
+  const mainEditorRef = useRef<QueryEditorHandle>(null);
+  const expectedEditorRef = useRef<QueryEditorHandle>(null);
+  /** 最后一次已应用（或打开时可等价恢复）的 AST；手写改动立即置空。 */
+  const mainQueryRef = useRef<QueryModel | null>(null);
+  const expectedQueryRef = useRef<QueryModel | null>(null);
+  const expectedSqlRef = useRef('');
+  /** 打开时已保存的执行配置；用于判断基本信息页是否真的只改了名称/分组/备注。 */
+  const savedExecutionRef = useRef<ExecutionSnapshot | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const tickSec = Math.max(1, Math.round(tickMs / 1000));
   /** 保存后的启用状态：新增默认启用，编辑沿用原值 */
-  const enabled = editing?.enabled ?? true;
+  const enabled = copyFrom ? true : (editing?.enabled ?? true);
+  /** 复制新建时按新增处理：没有已保存执行快照，编码和事件身份必须重新生成。 */
+  const source = copyFrom ?? editing;
 
   const currentIndex = STEPS.findIndex((step) => step.key === activeStep);
   const isLast = currentIndex === STEPS.length - 1;
@@ -216,8 +221,11 @@ export function CheckItemFormModal({
   const expectKind = Form.useWatch('expectKind', form) as ExpectKind | undefined;
   const ruleValues = Form.useWatch('rule', form) as RuleFormValues | undefined;
   const checkSqlWatch = Form.useWatch('checkSql', form) as string | undefined;
+  const expectSqlWatch = Form.useWatch(['rule', 'expectSql'], form) as string | undefined;
   const sampleLimitWatch = Form.useWatch('sampleLimit', form) as number | undefined;
   const timeoutMsWatch = Form.useWatch('timeoutMs', form) as number | undefined;
+  const intervalMsWatch = Form.useWatch('intervalMs', form) as number | undefined;
+  const severityWatch = Form.useWatch('severity', form) as number | undefined;
   const scalarOp = Form.useWatch(['rule', 'scalarOp'], form) as CompareOp | undefined;
   const timeFormat = Form.useWatch(['rule', 'timeFormat'], form) as TimeFormat | undefined;
 
@@ -232,13 +240,176 @@ export function CheckItemFormModal({
         rule: ruleValues,
         sampleLimit: sampleLimitWatch,
         timeoutMs: timeoutMsWatch,
+        intervalMs: intervalMsWatch,
+        severity: severityWatch,
       });
   const testStale = !!testResult && testedKey !== null && !testPassed;
 
+  const invalidateTest = () => {
+    setTestResult(null);
+    setTestedKey(null);
+  };
+
   const changeKind = (kind: ExpectKind) => {
     form.setFieldValue('rule', defaultRule(kind));
+    // 旧 AST 的 result.kind 与新判据不兼容；SQL 本身保持不变，只有再次应用
+    // 图形配置才会覆盖。切回旧类型也不猜测恢复旧投影。
+    mainQueryRef.current = null;
+    expectedQueryRef.current = null;
+    expectedSqlRef.current = '';
+    setEditorInit((current) => ({ ...current, expectedQuery: null }));
     setRuleError(null);
-    setTestResult(null);
+    invalidateTest();
+  };
+
+  const handleDatasourceChange = () => {
+    // QueryEditor 会清空图形草稿；外层“最后已应用 AST”也必须立即失效，
+    // 即使用户随后回到基本信息步直接保存，也不能留下旧数据源的快照。
+    mainQueryRef.current = null;
+    expectedQueryRef.current = null;
+    form.setFieldValue('queryBuilderJson', null);
+    invalidateTest();
+  };
+
+  const handleMainApply = (payload: {
+    sql: string;
+    query: QueryModel;
+    timeFormat?: TimeFormat;
+  }) => {
+    const previousSql = form.getFieldValue('checkSql') ?? '';
+    const previousTimeFormat = form.getFieldValue(['rule', 'timeFormat']) as
+      | TimeFormat
+      | undefined;
+    form.setFieldValue('checkSql', payload.sql);
+    if (payload.timeFormat) {
+      form.setFieldValue(['rule', 'timeFormat'], payload.timeFormat);
+    }
+    mainQueryRef.current = payload.query;
+    if (
+      previousSql !== payload.sql ||
+      (!!payload.timeFormat && previousTimeFormat !== payload.timeFormat)
+    ) {
+      invalidateTest();
+    }
+  };
+
+  const handleExpectedApply = (payload: { sql: string; query: QueryModel }) => {
+    const previousSql = form.getFieldValue(['rule', 'expectSql']) ?? expectedSqlRef.current;
+    form.setFieldValue(['rule', 'expectSql'], payload.sql);
+    expectedSqlRef.current = payload.sql;
+    expectedQueryRef.current = payload.query;
+    if (previousSql !== payload.sql) invalidateTest();
+  };
+
+  /** 离开取数步、保存和试跑前调用：图形未应用时先应用，绝不用旧 SQL 冒充草稿。 */
+  const ensureMainApplied = (): boolean => {
+    const mode = mainEditorRef.current?.getMode() ?? 'sql';
+    const currentSql = form.getFieldValue('checkSql') ?? '';
+    if (mode === 'visual') {
+      const payload = mainEditorRef.current?.apply() ?? null;
+      if (!payload) {
+        const reason = mainEditorRef.current?.getError();
+        setActiveStep('query');
+        setRuleError(reason ? `取数查询还不能应用：${reason}` : '请先补全取数查询或填写检查 SQL');
+        return false;
+      }
+      handleMainApply(payload);
+      return true;
+    }
+    if (!currentSql.trim()) {
+      setActiveStep('query');
+      setRuleError('先填写或应用检查 SQL');
+      return false;
+    }
+    return true;
+  };
+
+  /** rowset 期望侧位于判定步；保存/试跑前与主查询使用同一套应用门禁。 */
+  const ensureExpectedApplied = (kind: ExpectKind): boolean => {
+    if (kind !== 4) return true;
+    const mode = expectedEditorRef.current?.getMode() ?? 'sql';
+    const currentSql =
+      form.getFieldValue(['rule', 'expectSql']) ?? expectedSqlRef.current ?? '';
+    if (mode === 'visual') {
+      const payload = expectedEditorRef.current?.apply() ?? null;
+      if (!payload) {
+        const reason = expectedEditorRef.current?.getError();
+        setActiveStep('judge');
+        setRuleError(
+          reason ? `期望 key 集合查询还不能应用：${reason}` : '请补全期望 key 集合 SQL',
+        );
+        return false;
+      }
+      handleExpectedApply(payload);
+      return true;
+    }
+    if (!String(currentSql).trim()) {
+      setActiveStep('judge');
+      setRuleError('结果集一致必须填写或应用期望 key 集合 SQL');
+      return false;
+    }
+    return true;
+  };
+
+  const ensureForSave = (kind: ExpectKind): boolean => {
+    const current = executionSnapshotOf(form.getFieldsValue());
+    const onlyBasicChanged =
+      activeStep === 'basic' &&
+      !!editing && !copyFrom &&
+      !!savedExecutionRef.current &&
+      savedExecutionRef.current.testKey === current.testKey &&
+      savedExecutionRef.current.intervalMs === current.intervalMs &&
+      savedExecutionRef.current.severity === current.severity;
+    // 只有已保存记录的纯基本信息修改可以跳过查询应用。新增、执行配置变化、
+    // 周期/级别变化，或存在未应用图形草稿时都必须走完整门禁。
+    const shouldCheckMain = !onlyBasicChanged;
+    if (shouldCheckMain && !ensureMainApplied()) return false;
+    const shouldCheckExpected = kind === 4 && !onlyBasicChanged;
+    if (shouldCheckExpected && !ensureExpectedApplied(kind)) return false;
+    return true;
+  };
+
+  const submitWithAppliedQueries = () => {
+    const kind = (form.getFieldValue('expectKind') ?? 0) as ExpectKind;
+    if (!ensureForSave(kind)) return;
+    // 先应用再 submit，避免隐藏 checkSql/expectSql 的 required 校验在 onFinish
+    // 之前拦截，导致图形编辑器没有机会把合法草稿写入表单。
+    form.submit();
+  };
+
+  const collectQueryBuilderJson = (
+    kind: ExpectKind,
+  ): { json: string | null; error: string | null } => {
+    const mainQuery = mainQueryRef.current;
+    if (!mainQuery) {
+      form.setFieldValue('queryBuilderJson', null);
+      return { json: null, error: null };
+    }
+    try {
+      const expectedSql =
+        kind === 4
+          ? expectedQueryRef.current
+            ? null
+            : (form.getFieldValue(['rule', 'expectSql']) ?? expectedSqlRef.current ?? '')
+          : undefined;
+      const json = serializeSnapshot(mainQuery, {
+        expected: kind === 4 ? (expectedQueryRef.current ?? null) : undefined,
+        expectedSql: kind === 4 ? expectedSql : undefined,
+      });
+      if (json.length > 20000) {
+        return {
+          json: null,
+          error: `图形快照有 ${json.length} 个字符，超过 20000 上限；请精简条件、JOIN 或返回列后再保存。`,
+        };
+      }
+      form.setFieldValue('queryBuilderJson', json);
+      return { json, error: null };
+    } catch (error) {
+      return {
+        json: null,
+        error: `图形快照无法保存：${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
   };
 
   const kindField = (
@@ -277,28 +448,81 @@ export function CheckItemFormModal({
   useEffect(() => {
     if (!open) return;
     setActiveStep('basic');
-    setQueryMode(editing ? 'sql' : 'builder');
-    setBuilderVisited(!editing);
     setRuleError(null);
     setParseError(null);
     setTestResult(null);
     setTestedKey(null);
-    if (editing) {
-      const parsed = parseExpectJson(editing.expectKind, editing.expectJson);
-      setParseError(parsed.error ?? null);
+    setEditorReady(false);
+    setEditorMounted(false);
+
+    const sourceItem = copyFrom ?? editing;
+    const kind = sourceItem?.expectKind ?? 0;
+    const parsedRule = sourceItem
+      ? parseExpectJson(kind, sourceItem.expectJson)
+      : { rule: defaultRule(kind), error: undefined };
+    const savedExpectedSql = parsedRule.rule.expectSql ?? '';
+    let restoredMain: QueryModel | null = null;
+    let restoredExpected: QueryModel | null = null;
+
+    if (sourceItem?.queryBuilderJson) {
+      const snapshot = deserializeSnapshot(sourceItem.queryBuilderJson);
+      if (snapshot.ok) {
+        if (
+          snapshot.query.expectKind === kind &&
+          validate(snapshot.query).valid
+        ) {
+          restoredMain = snapshot.query;
+        }
+        if (
+          kind === 4 &&
+          snapshot.snapshot.expected &&
+          snapshot.snapshot.expected.expectKind === 4 &&
+          validate(snapshot.snapshot.expected).valid
+        ) {
+          restoredExpected = snapshot.snapshot.expected;
+        }
+      }
+    }
+
+    // 没有可用快照时只做保守回填；不支持就保持 null，由 QueryEditor 进入
+    // 手写模式并解释原因，绝不清空或猜测改写原 SQL。
+    if (!restoredMain && sourceItem?.checkSql.trim()) {
+      const datasourceKind = datasources.find((item) => item.id === sourceItem.datasourceId)?.kind;
+      if (datasourceKind !== undefined) {
+        const parsedSql = parseLegacySql(sourceItem.checkSql, datasourceKind, kind);
+        if (parsedSql.status === 'supported') restoredMain = parsedSql.query;
+      }
+    }
+    if (!restoredExpected && sourceItem && kind === 4 && savedExpectedSql.trim()) {
+      const datasourceKind = datasources.find((item) => item.id === sourceItem.datasourceId)?.kind;
+      if (datasourceKind !== undefined) {
+        const parsedSql = parseLegacySql(savedExpectedSql, datasourceKind, 4);
+        if (parsedSql.status === 'supported') restoredExpected = parsedSql.query;
+      }
+    }
+
+    mainQueryRef.current = restoredMain;
+    expectedQueryRef.current = restoredExpected;
+    expectedSqlRef.current = savedExpectedSql;
+    setEditorInit({ mainQuery: restoredMain, expectedQuery: restoredExpected });
+    setEditorEpoch((value) => value + 1);
+
+    if (sourceItem) {
+      setParseError(parsedRule.error ?? null);
       form.setFieldsValue({
-        code: editing.code,
-        name: editing.name,
-        groupId: editing.groupId ?? null,
-        datasourceId: editing.datasourceId,
-        checkSql: editing.checkSql,
-        expectKind: editing.expectKind,
-        rule: parsed.rule,
-        sampleLimit: editing.sampleLimit,
-        severity: editing.severity,
-        intervalMs: Number(editing.intervalMs),
-        timeoutMs: Number(editing.timeoutMs),
-        remark: editing.remark ?? '',
+        code: copyFrom ? '' : sourceItem.code,
+        name: copyFrom ? `${sourceItem.name} - 副本`.slice(0, 50) : sourceItem.name,
+        groupId: sourceItem.groupId ?? null,
+        datasourceId: sourceItem.datasourceId,
+        checkSql: sourceItem.checkSql,
+        expectKind: kind,
+        rule: parsedRule.rule,
+        sampleLimit: sourceItem.sampleLimit,
+        severity: sourceItem.severity,
+        intervalMs: Number(sourceItem.intervalMs),
+        timeoutMs: Number(sourceItem.timeoutMs),
+        remark: copyFrom ? '' : (sourceItem.remark ?? ''),
+        queryBuilderJson: sourceItem.queryBuilderJson ?? null,
       });
     } else {
       form.setFieldsValue({
@@ -314,11 +538,38 @@ export function CheckItemFormModal({
         intervalMs: tickMs * 10,
         timeoutMs: 10000,
         remark: '',
+        queryBuilderJson: null,
       });
     }
-    // 只在打开/切换编辑对象时初始化，数据源异步加载不应该覆盖用户正在填的内容
+    // form.setFieldsValue 后再挂载编辑器，避免子组件先看到默认 datasource/kind，
+    // 把首次回填误判为“数据源已切换”或“快照类型不匹配”。
+    setEditorReady(true);
+    savedExecutionRef.current = editing && !copyFrom
+      ? executionSnapshotOf({
+          datasourceId: editing.datasourceId,
+          checkSql: editing.checkSql,
+          expectKind: editing.expectKind,
+          rule: parsedRule.rule,
+          sampleLimit: editing.sampleLimit,
+          timeoutMs: Number(editing.timeoutMs),
+          intervalMs: Number(editing.intervalMs),
+          severity: editing.severity,
+        })
+      : null;
+    // 只在打开/切换编辑/复制对象时初始化，数据源异步加载不应该覆盖用户输入
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editing, tickMs, form]);
+  }, [open, editing, copyFrom, tickMs, form]);
+
+  // useWatch 可能比 setFieldsValue 晚一个渲染批次。等首帧值与当前编辑记录一致
+  // 后再挂载编辑器；挂载后不再因用户切换 kind/datasource 而卸载。
+  useEffect(() => {
+    if (!editorReady || editorMounted) return;
+    const expectedDatasource = source?.datasourceId ?? datasources[0]?.id ?? '';
+    const expectedKind = source?.expectKind ?? 0;
+    if ((datasourceId ?? '') === expectedDatasource && expectKind === expectedKind) {
+      setEditorMounted(true);
+    }
+  }, [editorReady, editorMounted, source, datasources, datasourceId, expectKind]);
 
   // 切换步骤后把弹窗正文滚回顶部，否则会沿用上一屏的滚动位置
   useEffect(() => {
@@ -339,23 +590,17 @@ export function CheckItemFormModal({
           setRuleError('先选择数据源');
           return false;
         }
-        if (queryMode === 'builder' && !values.checkSql?.trim()) {
-          setRuleError('点击可视化筛选里的「使用此 SQL」生成检查 SQL 后再继续');
-          return false;
-        }
-        // 可视化模式下 checkSql 是隐藏字段，不参与这一步的必填校验
-        await form.validateFields(
-          queryMode === 'sql'
-            ? ['datasourceId', 'checkSql', 'expectKind']
-            : ['datasourceId', 'expectKind'],
-        );
+        if (!ensureMainApplied()) return false;
+        await form.validateFields(['datasourceId', 'checkSql', 'expectKind']);
         setRuleError(null);
         return true;
       }
       if (step === 'judge') {
         const values = form.getFieldsValue();
+        const kind = (values.expectKind ?? 0) as ExpectKind;
+        if (!ensureExpectedApplied(kind)) return false;
         // 判据为「不应存在」时没有挂载任何 rule.* 字段，getFieldsValue 不会返回 rule
-        const error = validateRule(values.expectKind as ExpectKind, values.rule ?? {});
+        const error = validateRule(kind, values.rule ?? {});
         if (error) {
           setRuleError(error);
           return false;
@@ -403,17 +648,36 @@ export function CheckItemFormModal({
   };
 
   const finish = (values: CheckItemFormValues) => {
+    const kind = (values.expectKind ?? 0) as ExpectKind;
+    if (!ensureForSave(kind)) return;
+    const latestValues = form.getFieldsValue();
+    const latestRule = latestValues.rule ?? values.rule ?? {};
     // 同上：kind=0 时 rule 不在表单值里，补成空对象再校验与提交
-    const rule = values.rule ?? {};
-    const error = validateRule(values.expectKind as ExpectKind, rule);
+    const rule = latestRule;
+    const error = validateRule(kind, rule);
     if (error) {
       setRuleError(error);
       setActiveStep('judge');
       return;
     }
+    const snapshot = collectQueryBuilderJson(kind);
+    if (snapshot.error) {
+      setRuleError(snapshot.error);
+      setActiveStep('query');
+      return;
+    }
+    values = { ...values, ...latestValues, rule, queryBuilderJson: snapshot.json };
     // 启用门禁：基本信息页只落标识与备注，允许不试跑先存；其它步骤保存时，
     // 启用中的检查项必须有一次对当前配置有效的试跑，否则存完就按周期开跑。
-    if (activeStep !== 'basic' && enabled) {
+    const currentExecution = executionSnapshotOf(values);
+    const onlyBasicChanged =
+      activeStep === 'basic' &&
+      !!editing && !copyFrom &&
+      !!savedExecutionRef.current &&
+      savedExecutionRef.current.testKey === currentExecution.testKey &&
+      savedExecutionRef.current.intervalMs === currentExecution.intervalMs &&
+      savedExecutionRef.current.severity === currentExecution.severity;
+    if (!onlyBasicChanged && enabled) {
       const backToTest = (message: string) => {
         setRuleError(message);
         setActiveStep('judge');
@@ -436,19 +700,17 @@ export function CheckItemFormModal({
   };
 
   const runDraftTest = async () => {
-    const values = form.getFieldsValue();
-    const kind = (values.expectKind ?? 0) as ExpectKind;
-    if (!values.datasourceId) {
+    const initialValues = form.getFieldsValue();
+    const initialKind = (initialValues.expectKind ?? 0) as ExpectKind;
+    if (!initialValues.datasourceId) {
       setActiveStep('query');
       setRuleError('先在第 2 步选择数据源');
       return;
     }
-    if (!values.checkSql?.trim()) {
-      setQueryMode('sql');
-      setActiveStep('query');
-      setRuleError('先在第 2 步填写或生成检查 SQL');
-      return;
-    }
+    // 先应用两侧图形草稿，再读取实际请求值；失败时绝不继续发试跑请求。
+    if (!ensureMainApplied() || !ensureExpectedApplied(initialKind)) return;
+    const values = form.getFieldsValue();
+    const kind = (values.expectKind ?? initialKind) as ExpectKind;
     const error = validateRule(kind, values.rule ?? {});
     if (error) {
       setRuleError(error);
@@ -482,7 +744,7 @@ export function CheckItemFormModal({
     <Modal
       open={open}
       width={920}
-      title={editing ? `编辑检查项 · ${editing.name}` : '新增检查项'}
+      title={copyFrom ? `复制新建 · 源规则：${copyFrom.name}` : editing ? `编辑检查项 · ${editing.name}` : '新增检查项'}
       destroyOnHidden
       onCancel={onCancel}
       footer={
@@ -508,7 +770,7 @@ export function CheckItemFormModal({
               type="primary"
               ghost={!isLast}
               loading={submitting}
-              onClick={() => form.submit()}
+              onClick={submitWithAppliedQueries}
             >
               保存
             </Button>
@@ -525,7 +787,6 @@ export function CheckItemFormModal({
           const key = String(Array.isArray(first) ? first[0] : (first ?? ''));
           const step = STEP_OF_FIELD[key];
           if (!step) return;
-          if (key === 'checkSql') setQueryMode('sql');
           setActiveStep(step);
           // 等步骤切过去再滚动，否则隐藏字段滚不动
           window.setTimeout(() => {
@@ -557,13 +818,13 @@ export function CheckItemFormModal({
             <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
               编码是报警指纹，同一编码在报警中心只保留一条进行中的报警；分组只用于列表归类。
             </Typography.Paragraph>
-            {!editing && !testPassed && (
+            {(!editing || copyFrom) && !testPassed && (
               <Alert
                 type="info"
                 showIcon
                 className="dcc-form-note"
-                message="这一步可以直接保存，但还没试跑"
-                description="保存后检查项处于启用状态，会按周期开始执行 SQL。建议先去「判定条件」页试跑一次，确认 SQL 与判据都能跑通；其余步骤保存时试跑是强制的。"
+                message="名称、分组和备注可以先保存"
+                description="新增检查项或修改取数、判据、周期、级别、超时后，仍须应用查询并试跑当前配置，才能保存启用中的规则。"
               />
             )}
             <Row gutter={12}>
@@ -572,9 +833,9 @@ export function CheckItemFormModal({
                   name="code"
                   label="编码（报警指纹）"
                   rules={[{ required: true, message: '报警指纹用它，必须全局唯一' }]}
-                  extra="改动它等于换一条报警，所以编辑时锁定。"
+                  extra={copyFrom ? '复制新建需要填写新的唯一编码；保存后会生成独立报警事件码。' : '改动它等于换一条报警，所以编辑时锁定。'}
                 >
-                  <Input maxLength={50} disabled={!!editing} placeholder="如 order-no-status" />
+                  <Input maxLength={50} disabled={!!editing && !copyFrom} placeholder="如 order-no-status" />
                 </Form.Item>
               </Col>
               <Col span={12}>
@@ -588,7 +849,7 @@ export function CheckItemFormModal({
                 </Form.Item>
               </Col>
             </Row>
-            {editing && (
+            {editing && !copyFrom && (
               <div style={{ marginBottom: 16 }}>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   报警事件码
@@ -648,83 +909,45 @@ export function CheckItemFormModal({
               label="数据源"
               rules={[{ required: true, message: '先选择数据源' }]}
             >
-              <Select showSearch options={datasourceOptions} placeholder="选择只读数据源" />
+              <Select
+                showSearch
+                options={datasourceOptions}
+                placeholder="选择只读数据源"
+                onChange={handleDatasourceChange}
+              />
             </Form.Item>
 
-            <div className="dcc-query-mode">
-              <Radio.Group
-                value={queryMode}
-                optionType="button"
-                buttonStyle="solid"
-                onChange={(event) => {
-                  const next = event.target.value as 'builder' | 'sql';
-                  setQueryMode(next);
-                  if (next === 'builder') setBuilderVisited(true);
-                }}
-                options={[
-                  { value: 'builder', label: '可视化筛选' },
-                  { value: 'sql', label: '手写 SQL' },
-                ]}
-              />
-              <Typography.Text type="secondary">
-                {queryMode === 'builder'
-                  ? '按表、字段和 AND 条件生成查询；点击「使用此 SQL」后生效。'
-                  : '直接维护最终执行的只读 SQL。'}
-              </Typography.Text>
-            </div>
+            <div className="dcc-qe-kind-field">{kindField}</div>
 
-            {builderVisited ? (
-              <div hidden={queryMode !== 'builder'}>
-                <SqlCheckBuilder
-                  datasources={datasources}
-                  datasourceId={datasourceId ?? ''}
-                  expectKind={(expectKind ?? 0) as ExpectKind}
-                  timeFormat={timeFormat}
-                  kindEditor={queryMode === 'builder' ? kindField : null}
-                  onApply={({ sql, timeFormat: nextFormat }) => {
-                    form.setFieldValue('checkSql', sql);
-                    if (nextFormat) form.setFieldValue(['rule', 'timeFormat'], nextFormat);
-                    setTestResult(null);
-                    setQueryMode('sql');
-                  }}
-                />
-              </div>
-            ) : null}
+            {/* 隐藏注册仍负责 required 校验和表单值；真正的 SQL 编辑在 QueryEditor。 */}
+            <Form.Item name="checkSql" hidden rules={[{ required: true, message: '必须填写或应用检查 SQL' }]}>
+              <Input />
+            </Form.Item>
+            <Form.Item name="queryBuilderJson" hidden>
+              <Input />
+            </Form.Item>
 
-            {/* 两种模式共用同一个字段；隐藏而不卸载，避免可视化模式绕过 SQL 必填校验 */}
-            <div hidden={queryMode !== 'sql'}>
-              <Form.Item
-                name="checkSql"
-                label="检查 SQL"
-                className="dcc-sql-editor"
-                rules={[{ required: true, message: '必须是单条 SELECT / WITH' }]}
-                extra={
-                  expectKind === 0
-                    ? '只查询异常明细，返回 0 行正常；不要为了限制展示条数而在这里加 limit。'
-                    : '按上面的返回形式编写；第一列要能按文本读取，PG 用 ::text，MySQL 用 CAST(x AS CHAR)。'
-                }
-              >
-                <Input.TextArea
-                  rows={9}
-                  className="dcc-sql"
-                  placeholder={
-                    expectKind === 1
-                      ? 'select count(*)::text from orders where ...'
-                      : expectKind === 3
-                        ? 'select ... from orders where ...'
-                        : 'select id, code from orders where status is null'
-                  }
-                  onChange={() => setTestResult(null)}
-                />
-              </Form.Item>
-              <div className="dcc-sql-footnote">
-                <CodeOutlined />
-                <Typography.Text type="secondary">
-                  保存和试跑都使用这里的 SQL。修改图形条件不会自动改写它；需要重新生成并应用。
-                </Typography.Text>
-              </div>
-              {queryMode === 'sql' ? kindField : null}
-            </div>
+            {editorMounted && (
+            <QueryEditor
+              key={`main-${copyFrom ? `copy-${copyFrom.id}` : (editing?.id ?? 'new')}-${editorEpoch}`}
+              ref={mainEditorRef}
+              datasources={datasources}
+              datasourceId={datasourceId ?? ''}
+              expectKind={(expectKind ?? 0) as ExpectKind}
+              sql={checkSqlWatch ?? ''}
+              initialQuery={editorInit.mainQuery}
+              resetKey={`${copyFrom ? `copy-${copyFrom.id}` : (editing?.id ?? 'new')}:main:${editorEpoch}`}
+              timeFormat={timeFormat}
+              onApply={handleMainApply}
+              onManualSqlChange={(nextSql) => {
+                form.setFieldValue('checkSql', nextSql);
+                // 手写内容直接成为执行 SQL；旧图形快照不能继续与它关联。
+                mainQueryRef.current = null;
+                form.setFieldValue('queryBuilderJson', null);
+                invalidateTest();
+              }}
+            />
+            )}
           </div>
 
           <div hidden={activeStep !== 'judge'}>
@@ -845,14 +1068,39 @@ export function CheckItemFormModal({
             )}
 
             {expectKind === 4 && (
-              <Form.Item
-                name={['rule', 'expectSql']}
-                label="期望的 key 集合 SQL"
-                rules={[{ required: true, message: '必须填写对比 SQL' }]}
-                extra="返回一列文本 key；「取数」的 SQL 返回实际集合，这里返回应有集合，缺失和多余都算异常"
-              >
-                <Input.TextArea rows={4} className="dcc-sql" placeholder="select code from other_table where ..." />
-              </Form.Item>
+              <div className="dcc-qe-expected">
+                <div className="dcc-qe-expected-heading">
+                  <Typography.Text strong>期望的 key 集合</Typography.Text>
+                  <Typography.Text type="secondary">
+                    与上一步实际集合对比：只接受一列文本 key，缺失和多余都算异常。
+                  </Typography.Text>
+                </div>
+                <Form.Item
+                  name={['rule', 'expectSql']}
+                  hidden
+                  rules={[{ required: true, message: '必须填写或应用对比 SQL' }]}
+                >
+                  <Input />
+                </Form.Item>
+                {editorMounted && <QueryEditor
+                  key={`expected-${copyFrom ? `copy-${copyFrom.id}` : (editing?.id ?? 'new')}-${editorEpoch}`}
+                  ref={expectedEditorRef}
+                  datasources={datasources}
+                  datasourceId={datasourceId ?? ''}
+                  expectKind={4}
+                  sql={expectSqlWatch ?? expectedSqlRef.current}
+                  initialQuery={editorInit.expectedQuery}
+                  resetKey={`${copyFrom ? `copy-${copyFrom.id}` : (editing?.id ?? 'new')}:expected:${editorEpoch}`}
+                  compact
+                  onApply={handleExpectedApply}
+                  onManualSqlChange={(nextSql) => {
+                    form.setFieldValue(['rule', 'expectSql'], nextSql);
+                    expectedSqlRef.current = nextSql;
+                    expectedQueryRef.current = null;
+                    invalidateTest();
+                  }}
+                />}
+              </div>
             )}
 
             <Alert
@@ -889,48 +1137,13 @@ export function CheckItemFormModal({
             )}
 
             {testResult && (
-              <Descriptions
-                column={2}
-                size="small"
-                bordered
-                style={{ marginTop: 12 }}
-                items={[
-                  {
-                    key: 'status',
-                    label: '判定结果',
-                    span: 2,
-                    children: <StatusTag status={testResult.status} />,
-                  },
-                  { key: 'rows', label: 'SQL 结果行数', children: testResult.rowCount },
-                  { key: 'cost', label: '耗时', children: `${testResult.durationMs}ms` },
-                  {
-                    key: 'actual',
-                    label: '实测值',
-                    span: 2,
-                    children: <JsonView text={testResult.actualJson} />,
-                  },
-                  ...(testResult.sampleJson
-                    ? [
-                        {
-                          key: 'sample',
-                          label: '样本',
-                          span: 2,
-                          children: <JsonView text={testResult.sampleJson} />,
-                        },
-                      ]
-                    : []),
-                  ...(testResult.errorMsg
-                    ? [
-                        {
-                          key: 'error',
-                          label: '错误',
-                          span: 2,
-                          children: <Typography.Text type="danger">{testResult.errorMsg}</Typography.Text>,
-                        },
-                      ]
-                    : []),
-                ]}
-              />
+              <div className="dcc-qe-test-result">
+                <TestResultPanel
+                  result={testResult}
+                  expectKind={(expectKind ?? 0) as ExpectKind}
+                  rule={ruleValues}
+                />
+              </div>
             )}
           </div>
 

@@ -1556,6 +1556,18 @@ ColnFKNameUse=No</a:ModelOptionsText>
 <a:DataType>TX</a:DataType>
 <a:GlobalObjectID/>
 </o:EntityAttribute>
+<o:EntityAttribute Id="o261212001">
+<a:ObjectID>BACC08E7-BB1E-4D5E-864E-694C5330FD1F</a:ObjectID>
+<a:Name>查询构建器快照</a:Name>
+<a:Code>query_builder_json</a:Code>
+<a:CreationDate>1797039979</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1797039979</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>可视化查询构建器版本化快照，仅用于编辑恢复，不参与执行；最大 20000 字符</a:Comment>
+<a:DataType>TX</a:DataType>
+<a:GlobalObjectID/>
+</o:EntityAttribute>
 <o:EntityAttribute Id="o126">
 <a:ObjectID>2FE9E2AF-0C2B-4776-BDA0-E5590FFD0161</a:ObjectID>
 <a:Name>样本上限</a:Name>

@@ -4306,6 +4306,18 @@ DAT 1796894443</a:History>
 <a:DataType>TEXT</a:DataType>
 <a:GlobalObjectID/>
 </o:Column>
+<o:Column Id="o261212001">
+<a:ObjectID>6904AE61-8B1D-4FBE-8D77-E9F381A7B692</a:ObjectID>
+<a:Name>查询构建器快照</a:Name>
+<a:Code>query_builder_json</a:Code>
+<a:CreationDate>1797039979</a:CreationDate>
+<a:Creator>张柏子</a:Creator>
+<a:ModificationDate>1797039979</a:ModificationDate>
+<a:Modifier>张柏子</a:Modifier>
+<a:Comment>可视化查询构建器版本化快照，仅用于编辑恢复，不参与执行；最大 20000 字符</a:Comment>
+<a:DataType>TEXT</a:DataType>
+<a:GlobalObjectID/>
+</o:Column>
 <o:Column Id="o128">
 <a:ObjectID>220F6E2A-43CB-4C04-ACB5-7C9A4BECD7C1</a:ObjectID>
 <a:Name>样本上限</a:Name>

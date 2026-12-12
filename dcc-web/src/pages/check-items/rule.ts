@@ -7,6 +7,7 @@
  */
 
 import type { CompareOp, ExpectKind, TimeFormat } from '../../api/types';
+import { compareDecimal } from './queryModel.ts';
 
 /** 毫秒为单位的年龄单位选项 */
 export const AGE_UNITS: { value: number; label: string }[] = [
@@ -136,7 +137,9 @@ export function validateRule(kind: ExpectKind, rule?: RuleFormValues): string | 
         if (!min && !max) return '区间至少填一个边界';
         if (min && !isDecimal(min)) return '区间下限不是合法数字';
         if (max && !isDecimal(max)) return '区间上限不是合法数字';
-        if (min && max && Number(min) > Number(max)) return `区间下限 ${min} 大于上限 ${max}`;
+        if (min && max && compareDecimal(min, max) > 0) {
+          return `区间下限 ${min} 大于上限 ${max}`;
+        }
         return null;
       }
       const value = rule.scalarValue?.trim() ?? '';

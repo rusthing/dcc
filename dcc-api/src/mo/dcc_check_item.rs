@@ -34,6 +34,9 @@ pub struct Model {
     /// 判据参数（JSON）
     #[sea_orm(column_type = "Text")]
     pub expect_json: Option<String>,
+    /// 可视化查询构建器版本化快照，仅用于编辑恢复，不参与执行；最大 20000 字符
+    #[sea_orm(column_type = "Text")]
+    pub query_builder_json: Option<String>,
     /// 样本行数上限
     pub sample_limit: i32,
     /// 严重程度：0=一般，1=较重，2=严重，3=紧急

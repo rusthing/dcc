@@ -114,6 +114,8 @@ export interface DccCheckItemVo extends AuditFields {
   checkSql: string;
   expectKind: ExpectKind;
   expectJson?: string | null;
+  /** 可视化查询构建器快照；仅用于再次编辑恢复，不参与执行 */
+  queryBuilderJson?: string | null;
   sampleLimit: number;
   severity: CheckSeverity;
   intervalMs: Id;
@@ -241,6 +243,8 @@ export interface DccCheckItemInput {
   checkSql: string;
   expectKind: ExpectKind;
   expectJson?: string | null;
+  /** 可视化查询构建器快照；纯手写或无法识别的 SQL 提交 null */
+  queryBuilderJson?: string | null;
   sampleLimit: number;
   severity: CheckSeverity;
   intervalMs: Id;

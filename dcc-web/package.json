@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "node scripts/check-dcc-event-code.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
+    "test": "node --experimental-strip-types --test src/pages/check-items/*.test.mjs",
     "typecheck": "node scripts/check-dcc-event-code.mjs && tsc --noEmit"
   },
   "dependencies": {
@@ -25,6 +26,7 @@
     "@vitejs/plugin-react": "^4.7.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
+    "vitest": "^3.0.0",
     "@module-federation/vite": "1.24.1"
   },
   "packageManager": "pnpm@12.16.1"

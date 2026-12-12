@@ -28,6 +28,9 @@ pub struct DccCheckItemDto {
     /// 判据参数（JSON，按 `expect_kind` 解析与校验；保存时服务端回写规范格式）
     /// @len 0..=4000
     pub expect_json: Option<String>,
+    /// 可视化查询构建器版本化快照（JSON 对象，仅用于编辑恢复，不参与执行）
+    /// @len 0..=20000
+    pub query_builder_json: Option<String>,
     /// 样本行数上限
     /// @range 1..=200
     pub sample_limit: i32,

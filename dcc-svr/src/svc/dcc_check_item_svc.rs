@@ -125,6 +125,9 @@ impl DccCheckItemSvc {
         }
         add_dto.expect_kind = Some(kind);
         add_dto.expect_json = Some(rule.to_json());
+        if let Some(query_builder_json) = add_dto.query_builder_json {
+            add_dto.query_builder_json = Some(normalize_query_builder_json(query_builder_json)?);
+        }
         if let (Some(sql), Some(id)) = (add_dto.check_sql.as_deref(), add_dto.datasource_id) {
             precheck_sql(id.0, sql, db).await?;
             if let ExpectRule::RowsetMatch { expect_sql } = &rule {
@@ -231,6 +234,12 @@ impl DccCheckItemSvc {
             modify_dto.expect_kind = Some(kind);
             modify_dto.expect_json = Some(rule.to_json());
             parsed_rule = Some(rule);
+        }
+
+        // 快照只做长度与 JSON 对象边界校验，不解析 AST、不参与 SQL 预检或执行。
+        // 外层 None 表示本次未提交，必须保留为 NotSet，避免只改名称时误清空。
+        if let Some(query_builder_json) = modify_dto.query_builder_json {
+            modify_dto.query_builder_json = Some(normalize_query_builder_json(query_builder_json)?);
         }
 
         if need_precheck {
@@ -1305,6 +1314,32 @@ fn invalid(msg: impl Into<String>) -> SvcError {
     SvcError::Validation(error)
 }
 
+const QUERY_BUILDER_JSON_MAX_CHARS: usize = 20_000;
+
+/// 规范化仅用于编辑恢复的查询构建器快照。
+///
+/// `None` 对应显式 null；空串统一写成 NULL。非空值必须是 JSON 对象，长度按
+/// 字符数限制。这里不解释快照内部结构，更不会把它转换成执行配置。
+fn normalize_query_builder_json(raw: Option<String>) -> Result<Option<String>, SvcError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    if raw.chars().count() > QUERY_BUILDER_JSON_MAX_CHARS {
+        return Err(invalid(format!(
+            "查询构建器快照不能超过 {QUERY_BUILDER_JSON_MAX_CHARS} 个字符"
+        )));
+    }
+    let value: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|error| invalid(format!("查询构建器快照必须是合法 JSON：{error}")))?;
+    if !value.is_object() {
+        return Err(invalid("查询构建器快照必须是 JSON 对象"));
+    }
+    Ok(Some(raw))
+}
+
 /// # 统一的「执行 SQL + 判据」入口
 ///
 /// 扫描、已保存项试跑、草稿试跑共用这一份逻辑：`rowset-match` 先跑对比 SQL，
@@ -1420,4 +1455,113 @@ fn error_outcome(message: String) -> EvalOutcome {
 
 fn elapsed_ms(started: u64) -> i32 {
     i32::try_from(now_ms().saturating_sub(started)).unwrap_or(i32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dic::CheckSeverity;
+    use robotech::api::U64;
+    use validator::Validate;
+
+    fn valid_add_dto() -> DccCheckItemAddDto {
+        DccCheckItemAddDto {
+            code: Some("check-code".to_string()),
+            event_code: Some("check-event".to_string()),
+            name: Some("检查项名称".to_string()),
+            datasource_id: Some(U64(1)),
+            check_sql: Some("SELECT 1 AS VALUE".to_string()),
+            expect_kind: Some(ExpectKind::ExistsNone),
+            sample_limit: Some(10),
+            severity: Some(CheckSeverity::General),
+            interval_ms: Some(U64(1_000)),
+            timeout_ms: Some(U64(1_000)),
+            enabled: Some(true),
+            _current_user_id: U64(1),
+            ..Default::default()
+        }
+    }
+
+    fn object_with_len(len: usize) -> String {
+        // {"value":"..."} 的固定外壳为 12 个字符。
+        let padding_len = len - 12;
+        format!(r#"{{"value":"{}"}}"#, "x".repeat(padding_len))
+    }
+
+    #[test]
+    fn query_builder_json_is_optional_for_old_add_requests() {
+        let dto = valid_add_dto();
+        assert_eq!(dto.query_builder_json, None);
+        dto.validate().unwrap();
+
+        let json = serde_json::to_value(&dto).unwrap();
+        assert!(json.get("queryBuilderJson").is_none());
+        let decoded: DccCheckItemAddDto = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded.query_builder_json, None);
+        decoded.validate().unwrap();
+    }
+
+    #[test]
+    fn query_builder_json_modify_distinguishes_absent_null_and_value() {
+        let absent: DccCheckItemModifyDto = serde_json::from_str(r#"{"id":1}"#).unwrap();
+        assert_eq!(absent.query_builder_json, None);
+        absent.validate().unwrap();
+
+        let null: DccCheckItemModifyDto =
+            serde_json::from_str(r#"{"id":1,"queryBuilderJson":null}"#).unwrap();
+        assert_eq!(null.query_builder_json, Some(None));
+        null.validate().unwrap();
+
+        let object = r#"{"version":1,"query":{"joins":[]}}"#;
+        let valued: DccCheckItemModifyDto = serde_json::from_str(&format!(
+            r#"{{"id":1,"queryBuilderJson":{}}}"#,
+            serde_json::to_string(object).unwrap()
+        ))
+        .unwrap();
+        assert_eq!(valued.query_builder_json, Some(Some(object.to_string())));
+        valued.validate().unwrap();
+    }
+
+    #[test]
+    fn query_builder_json_dto_enforces_max_length_on_add() {
+        let mut dto = valid_add_dto();
+        dto.query_builder_json = Some(Some(object_with_len(20_000)));
+        assert!(dto.validate().is_ok(), "20000 字符应当通过");
+
+        dto.query_builder_json = Some(Some("x".repeat(20_001)));
+        assert!(dto.validate().is_err());
+    }
+
+    #[test]
+    fn normalize_query_builder_json_accepts_only_json_objects() {
+        assert_eq!(normalize_query_builder_json(None).unwrap(), None);
+        assert_eq!(
+            normalize_query_builder_json(Some(String::new())).unwrap(),
+            None
+        );
+
+        let object = r#"{"version":1,"rowset":{"actual":{},"expect":{}}}"#;
+        assert_eq!(
+            normalize_query_builder_json(Some(object.to_string())).unwrap(),
+            Some(object.to_string())
+        );
+
+        for invalid in ["{", "[]", r#"["join"]"#, r#""scalar""#, "1", "true", "null"] {
+            assert!(
+                normalize_query_builder_json(Some(invalid.to_string())).is_err(),
+                "应当拒绝快照：{invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn normalize_query_builder_json_enforces_length_on_modify() {
+        let exact = object_with_len(20_000);
+        assert_eq!(exact.chars().count(), 20_000);
+        assert_eq!(
+            normalize_query_builder_json(Some(exact.clone())).unwrap(),
+            Some(exact)
+        );
+        assert!(normalize_query_builder_json(Some("x".repeat(20_001))).is_err());
+    }
 }

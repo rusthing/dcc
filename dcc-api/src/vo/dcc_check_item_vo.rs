@@ -22,6 +22,8 @@ pub struct DccCheckItemVo {
     pub expect_kind: ExpectKind,
     /// 判据参数（JSON）
     pub expect_json: Option<String>,
+    /// 可视化查询构建器版本化快照（仅用于编辑恢复，不参与执行）
+    pub query_builder_json: Option<String>,
     /// 样本行数上限
     pub sample_limit: i32,
     /// 严重程度

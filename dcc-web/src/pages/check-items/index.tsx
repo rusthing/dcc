@@ -83,6 +83,7 @@ export default function CheckItemPage() {
   const [scanConfig, setScanConfig] = useState<DccScanConfigVo | null>(null);
   const [loadErrors, setLoadErrors] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<DccCheckItemVo | null>(null);
+  const [copyFrom, setCopyFrom] = useState<DccCheckItemVo | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -227,11 +228,19 @@ export default function CheckItemPage() {
 
   const openCreate = () => {
     setEditing(null);
+    setCopyFrom(null);
     setFormOpen(true);
   };
 
   const openEdit = (record: DccCheckItemVo) => {
     setEditing(record);
+    setCopyFrom(null);
+    setFormOpen(true);
+  };
+
+  const openCopy = (record: DccCheckItemVo) => {
+    setEditing(null);
+    setCopyFrom(record);
     setFormOpen(true);
   };
 
@@ -374,6 +383,7 @@ export default function CheckItemPage() {
         ? [{ key: 'cancel-silence', label: '取消静默' }]
         : []),
       { key: 'edit', label: '编辑', disabled: !scanConfig },
+      { key: 'copy', label: '复制新建', disabled: !scanConfig },
       { type: 'divider' as const },
       { key: 'delete', label: '删除', danger: true },
     ],
@@ -382,6 +392,7 @@ export default function CheckItemPage() {
       else if (key === 'silence') openSilence(record);
       else if (key === 'cancel-silence') void cancelSilence(record);
       else if (key === 'edit') openEdit(record);
+      else if (key === 'copy') openCopy(record);
       else if (key === 'delete') confirmRemove(record);
     },
   });
@@ -596,6 +607,7 @@ export default function CheckItemPage() {
       <CheckItemFormModal
         open={formOpen}
         editing={editing}
+        copyFrom={copyFrom}
         datasources={datasources}
         groupTree={groupTree}
         tickMs={Number(scanConfig?.tickMs ?? 30000) || 30000}

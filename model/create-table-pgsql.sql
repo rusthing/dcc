@@ -99,6 +99,7 @@ create table dcc_check_item (
    check_sql            TEXT                 not null,
    expect_kind          INT2                 not null,
    expect_json          TEXT,
+   query_builder_json   TEXT,
    sample_limit         INT4                 not null,
    severity             INT2                 not null,
    interval_ms          INT8                 not null,
@@ -130,6 +131,9 @@ comment on column dcc_check_item.expect_kind is
 
 comment on column dcc_check_item.expect_json is
 '判据参数（JSON），如 {"min":0,"max":5} / {"maxAgeMs":300000} / {"expectSql":"..."}';
+
+comment on column dcc_check_item.query_builder_json is
+'可视化查询构建器版本化快照，仅用于编辑恢复，不参与执行；最大 20000 字符';
 
 comment on column dcc_check_item.severity is
 '严重程度：0=一般，1=较重，2=严重，3=紧急（决定报警级别与队列）';
