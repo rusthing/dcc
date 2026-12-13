@@ -235,10 +235,10 @@ body:has(#root.dcc-federated),
   line-height: 1.7;
 }
 
-/* 检查项：左树右表 */
+/* 检查项：左侧事件分类树 + 右侧检查项表 */
 .dcc-split {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: 300px minmax(0, 1fr);
   gap: 16px;
   align-items: stretch;
   flex: 1;
@@ -256,13 +256,6 @@ body:has(#root.dcc-federated),
   padding-top: 8px;
 }
 
-.dcc-group-panel-footer {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--dcc-border);
-  text-align: center;
-}
-
 .dcc-tree-title {
   display: flex;
   align-items: center;
@@ -277,37 +270,68 @@ body:has(#root.dcc-federated),
   white-space: nowrap;
 }
 
-/* 分组管理：每行名称 + 计数 + 操作 */
-.dcc-group-node {
+/* 事件分类树节点：名称 + 检查项数，操作在 hover / 键盘聚焦时出现 */
+.dcc-tree-node {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 4px;
   width: 100%;
   min-width: 0;
 }
 
-.dcc-group-node-title {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-width: 0;
-}
-
-.dcc-group-node-title > span:last-child {
-  font-size: 12px;
-}
-
-.dcc-group-node-meta {
+.dcc-tree-node-label {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
-  opacity: 0.86;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.dcc-group-node-meta .dcc-mono {
-  font-size: 12px;
+.dcc-tree-node-label > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dcc-tree-node-count {
+  flex: none;
+  color: var(--dcc-muted);
+  font-size: 11px;
+}
+
+.dcc-tree-node-actions {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  flex: none;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.group:hover .dcc-tree-node-actions,
+.dcc-tree-node-actions:focus-within {
+  opacity: 1;
+}
+
+.dcc-tree-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 4px;
+  color: var(--dcc-muted);
+  cursor: pointer;
+}
+
+.dcc-tree-action:hover {
+  color: var(--dcc-text);
+  background: var(--dcc-surface-hover);
+}
+
+.dcc-tree-action-danger:hover {
+  color: var(--dcc-danger);
+  background: var(--dcc-danger-soft);
 }
 
 @media (max-width: 980px) {
@@ -959,10 +983,6 @@ body:has(#root.dcc-federated),
   max-height: calc(100vh - 280px);
   overflow: auto;
   padding-top: 10px;
-}
-
-.dcc-federated .dcc-group-node-title > span:last-child {
-  font-size: 12px;
 }
 
 .dcc-table-scroll {

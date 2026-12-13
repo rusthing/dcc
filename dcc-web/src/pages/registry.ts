@@ -1,6 +1,5 @@
 import type { ComponentType } from "react";
 import Dashboard from "@/pages/Dashboard";
-import CheckGroupPage from "@/pages/check-groups";
 import CheckItemPage from "@/pages/check-items";
 import DatasourcePage from "@/pages/datasources";
 import NotifyPage from "@/pages/notify";
@@ -10,7 +9,6 @@ import RunPage from "@/pages/runs";
 export const PAGE_COMPONENTS: Record<string, ComponentType> = {
   overview: Dashboard,
   datasources: DatasourcePage,
-  "check-groups": CheckGroupPage,
   "check-items": CheckItemPage,
   notify: NotifyPage,
   runs: RunPage,
@@ -19,7 +17,7 @@ export const PAGE_COMPONENTS: Record<string, ComponentType> = {
 /** 页面主查询使用真实 GET URN；根资源 URN 可覆盖其 page/tree 子资源授权。 */
 export const PAGE_PERMS: Record<string, string> = {
   datasources: "GET:/dcc/datasource/page",
-  "check-groups": "GET:/dcc/check-group/tree",
+  // 事件分类已并入检查项：分类树的读取/写入接口由该页按操作分别调用，页面门只看检查项主查询
   "check-items": "GET:/dcc/check-item/page-by-group",
   runs: "GET:/dcc/check-run/page",
 };
@@ -33,16 +31,20 @@ export const PAGE_PERM_EXCEPTIONS: Record<string, string> = {
 /** 后端菜单未及时下发时仍保留直达入口；path 为去掉前导斜杠的路由。 */
 export const STATIC_ROUTES: Array<{ path: string; component: string }> = [
   { path: "datasources", component: "datasources" },
-  { path: "check-groups", component: "check-groups" },
   { path: "check-items", component: "check-items" },
   { path: "notify", component: "notify" },
   { path: "runs", component: "runs" },
 ];
 
-export const LEGACY_COMPONENT_ALIASES: Record<string, string> = {};
+export const LEGACY_COMPONENT_ALIASES: Record<string, string> = {
+  // 菜单数据比前端晚同步时仍可能下发 check-groups cp：落到合并后的检查项页，别显示未登记页
+  "check-groups": "check-items",
+};
 
-/** 旧书签地址只在有明确历史证据时登记；当前六个 path 均为现行地址。 */
-export const LEGACY_PATH_REDIRECTS: Record<string, string> = {};
+/** 旧书签地址只在有明确历史证据时登记；事件分类已并入检查项页。 */
+export const LEGACY_PATH_REDIRECTS: Record<string, string> = {
+  "check-groups": "/check-items",
+};
 
 export function resolveComponent(component?: string): ComponentType | undefined {
   if (!component) return undefined;

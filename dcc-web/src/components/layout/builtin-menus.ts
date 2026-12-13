@@ -4,7 +4,6 @@ import type { AdmMenuContract } from "@/lib/adm-contract";
 export const BUILTIN_MENUS: AdmMenuContract[] = [
   ["001", "overview", "概览", "/", "gauge"],
   ["002", "datasources", "数据源", "/datasources", "database"],
-  ["003", "check-groups", "事件分类", "/check-groups", "folder-tree"],
   ["004", "check-items", "检查项", "/check-items", "list-checks"],
   ["005", "notify", "通知设置", "/notify", "bell"],
   ["006", "runs", "运行记录", "/runs", "history"],
@@ -31,6 +30,9 @@ export const BUILTIN_PERM_URNS = [
   "GET:/dcc/check-item/list",
   "GET:/dcc/check-group",
   "GET:/dcc/check-group/tree",
+  "POST:/dcc/check-group",
+  "PUT:/dcc/check-group",
+  "DELETE:/dcc/check-group/{id}",
   "GET:/dcc/datasource",
   "GET:/dcc/datasource/page",
   "GET:/dcc/check-run",

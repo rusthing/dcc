@@ -10,13 +10,15 @@ const STATIC_TITLES: Record<string, string> = {
 const LOCAL_TITLES: Record<string, string> = {
   overview: "概览",
   datasources: "数据源",
-  "check-groups": "事件分类",
   "check-items": "检查项",
   notify: "通知设置",
   runs: "运行记录",
 };
 
-const ALIAS_TITLES: Record<string, string> = {};
+/** 事件分类已并入检查项：旧地址重定向期间沿用新页标题。 */
+const ALIAS_TITLES: Record<string, string> = {
+  "check-groups": "检查项",
+};
 
 function normalize(path: string): string {
   return path.length > 1 ? path.replace(/\/+$/, "") : path;

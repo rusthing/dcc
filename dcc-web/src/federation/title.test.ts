@@ -17,7 +17,7 @@ describe("dcc 联邦标题", () => {
 
   it("覆盖全部菜单、详情子路径和个人中心", () => {
     expect(titleOfPath("/datasources/123", BUILTIN_MENUS)).toBe("数据源");
-    expect(titleOfPath("/check-groups", BUILTIN_MENUS)).toBe("事件分类");
+    expect(titleOfPath("/check-groups", BUILTIN_MENUS)).toBe("检查项");
     expect(titleOfPath("/notify", [])).toBe("通知设置");
     expect(titleOfPath("/runs", [])).toBe("运行记录");
     expect(titleOfPath("/profile", [])).toBe("个人中心");

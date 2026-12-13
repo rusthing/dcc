@@ -1,23 +1,24 @@
 /**
  * # 检查项
  *
- * 左侧是树形分组：选中父组按整棵子树筛，选中「未分组」只看没有 groupId 的项。
+ * 左侧是事件分类树（即检查分组）：管理分类的增删改查与拖拽都在这棵树上完成，
+ * 选中父组按整棵子树筛，选中「未分组」只看没有 groupId 的项。
  * 状态不在检查项表里：列表按 `itemId` 关联 `check-state` 展示当前状态。
  * 四个动作：试跑（不落库）、立即执行、静默、编辑。
  */
 
-import { Network, Plus, RefreshCw } from 'lucide-react';
-import { Alert, App, Button, Card, DatePicker, Descriptions, Empty, Form, Input, Select, Space, Switch, Dropdown, Tag, Tooltip, Tree, Typography, useAuditConfirm } from '@/components/ui/compat';
-import type { LegacyTreeNode as DataNode } from '@/components/ui/compat';
+import { Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Alert, App, Button, Card, DatePicker, Descriptions, Empty, Form, Input, Modal, Select, Space, Switch, Dropdown, Tag, Tooltip, Tree, TreeSelect, Typography, useAuditConfirm } from '@/components/ui/compat';
+import type { LegacyTreeNode as DataNode, TreeSelectProps } from '@/components/ui/compat';
 import dayjs, { type Dayjs } from 'dayjs';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { checkGroupApi } from '../../api/check-group';
 import { checkItemApi } from '../../api/check-item';
 import type { QueryParams } from '../../api/client';
 import { checkStateApi } from '../../api/check-state';
 import { datasourceApi } from '../../api/datasource';
 import type {
+  DccCheckGroupInput,
   DccCheckGroupTreeVo,
   DccCheckItemVo,
   DccCheckStateVo,
@@ -35,19 +36,18 @@ import {
 } from '../../dic';
 import { SpecTable, type SpecSort } from '../../components/SpecTable';
 import { usePaged } from '../../hooks/usePaged';
-import { Modal } from '@/components/ui/compat';
 import { CheckItemFormModal, toCheckItemInput, type CheckItemFormValues } from './CheckItemForm';
 
 const UNGROUPED = '__ungrouped';
 
 const LOAD_ERROR_LABEL: Record<string, string> = {
-  groups: '分组树',
+  groups: '事件分类',
   states: '当前状态',
   datasources: '数据源列表',
   scanConfig: '扫描配置',
 };
 
-/** 把分组树拍平成 id -> 名称路径，列表里展示完整路径 */
+/** 把分类树拍平成 id -> 名称路径，列表里展示完整路径 */
 function pathMap(list: DccCheckGroupTreeVo[], prefix: string[] = []): Map<string, string[]> {
   const map = new Map<string, string[]>();
   for (const node of list) {
@@ -58,6 +58,57 @@ function pathMap(list: DccCheckGroupTreeVo[], prefix: string[] = []): Map<string
   return map;
 }
 
+interface FlatGroup extends DccCheckGroupTreeVo {
+  depth: number;
+}
+
+function flattenGroups(list: DccCheckGroupTreeVo[], depth = 0): FlatGroup[] {
+  return list.flatMap((node) => [{ ...node, depth }, ...flattenGroups(node.children, depth + 1)]);
+}
+
+/** 过滤时保留命中节点及其祖先，避免子树被摘掉后看不出层级 */
+function filterGroups(list: DccCheckGroupTreeVo[], keyword: string): DccCheckGroupTreeVo[] {
+  const text = keyword.trim().toLowerCase();
+  if (!text) return list;
+  return list.flatMap((node) => {
+    if (node.name.toLowerCase().includes(text)) return [node];
+    const children = filterGroups(node.children, keyword);
+    return children.length ? [{ ...node, children }] : [];
+  });
+}
+
+/** 树节点上的小操作：包在 compat Tree 的标题 button 里，用 span 避免嵌套 button */
+function TreeAction({ label, onClick, danger, children }: {
+  label: string;
+  onClick: () => void;
+  danger?: boolean;
+  children: ReactNode;
+}) {
+  const activate = (event: MouseEvent | KeyboardEvent) => {
+    event.stopPropagation();
+    onClick();
+  };
+  return (
+    <Tooltip title={label}>
+      <span
+        role="button"
+        tabIndex={0}
+        aria-label={label}
+        className={`dcc-tree-action${danger ? ' dcc-tree-action-danger' : ''}`}
+        onClick={activate}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            activate(event);
+          }
+        }}
+      >
+        {children}
+      </span>
+    </Tooltip>
+  );
+}
+
 export default function CheckItemPage() {
   const { message } = App.useApp();
   const auditConfirm = useAuditConfirm();
@@ -66,6 +117,13 @@ export default function CheckItemPage() {
   const [keyword, setKeyword] = useState('');
   const [groupTree, setGroupTree] = useState<DccCheckGroupTreeVo[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  const [groupsLoading, setGroupsLoading] = useState(false);
+  const [groupKeyword, setGroupKeyword] = useState('');
+  const [groupForm] = Form.useForm<DccCheckGroupInput>();
+  const [groupFormOpen, setGroupFormOpen] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<FlatGroup | null>(null);
+  const [groupParentCode, setGroupParentCode] = useState<string | null>(null);
+  const [groupSubmitting, setGroupSubmitting] = useState(false);
   const [selectedDatasource, setSelectedDatasource] = useState<string | undefined>();
   const fetchPage = useCallback(
     (params: QueryParams) =>
@@ -111,13 +169,16 @@ export default function CheckItemPage() {
   }, []);
 
   const loadGroups = useCallback(async () => {
+    setGroupsLoading(true);
     try {
       setGroupTree(await checkGroupApi.tree());
       clearLoadError('groups');
     } catch (error) {
-      // 分组只是导航辅助：失败时退回「全部」，但必须说明树是空的，不是真没分组
+      // 分类只是导航辅助：失败时退回「全部」，但必须说明树是空的，不是真没分类
       setGroupTree([]);
       markLoadError('groups', error);
+    } finally {
+      setGroupsLoading(false);
     }
   }, [clearLoadError, markLoadError]);
 
@@ -171,7 +232,7 @@ export default function CheckItemPage() {
     void loadScanConfig();
   }, [loadStates, loadGroups, loadDatasources, loadScanConfig]);
 
-  // 选中分组、切换数据源或提交关键字后回到第一页；fetchPage 闭包已拿到最新条件
+  // 选中分类、切换数据源或提交关键字后回到第一页；fetchPage 闭包已拿到最新条件
   useEffect(() => {
     page.search({});
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -193,19 +254,114 @@ export default function CheckItemPage() {
     walk(groupTree);
     return map;
   }, [groupTree]);
+  const groupByCode = useMemo(
+    () => new Map(flattenGroups(groupTree).map((group) => [group.treeCode, group])),
+    [groupTree],
+  );
+
+  const openGroupCreate = (parent: FlatGroup | null) => {
+    setEditingGroup(null);
+    setGroupParentCode(parent?.treeCode ?? null);
+    groupForm.setFieldsValue({ name: '', parentCode: parent?.treeCode ?? null, remark: '' });
+    setGroupFormOpen(true);
+  };
+
+  const openGroupEdit = (group: FlatGroup) => {
+    setEditingGroup(group);
+    setGroupParentCode(group.parentCode ?? null);
+    groupForm.setFieldsValue({ name: group.name, parentCode: group.parentCode ?? null, remark: group.remark ?? '' });
+    setGroupFormOpen(true);
+  };
+
+  const submitGroup = async () => {
+    const values = await groupForm.validateFields();
+    setGroupSubmitting(true);
+    try {
+      if (editingGroup) {
+        const nextParent = values.parentCode ?? null;
+        await checkGroupApi.modify({
+          id: editingGroup.id,
+          name: values.name.trim(),
+          // 父级没变就不传：服务端把「传 parentCode」视为一次移动，会排到同级末尾
+          ...(nextParent !== (editingGroup.parentCode ?? null) ? { parentCode: nextParent } : {}),
+          remark: values.remark?.trim() || null,
+        });
+        message.success('事件分类已更新');
+      } else {
+        await checkGroupApi.add({
+          name: values.name.trim(),
+          parentCode: values.parentCode ?? null,
+          remark: values.remark?.trim() || null,
+        });
+        message.success('事件分类已新增');
+      }
+      setGroupFormOpen(false);
+      await loadGroups();
+      page.reload();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setGroupSubmitting(false);
+    }
+  };
+
+  const removeGroup = async (group: FlatGroup) => {
+    try {
+      await checkGroupApi.remove(group.id);
+      message.success(`事件分类「${group.name}」已删除`);
+      if (selectedGroup && (selectedGroup === group.treeCode || selectedGroup.startsWith(group.treeCode))) {
+        setSelectedGroup(null);
+      }
+      await loadGroups();
+      page.reload();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const moveGroup = async (dragCode: string, targetCode: string) => {
+    if (!dragCode || !targetCode || dragCode === UNGROUPED || targetCode === UNGROUPED) return;
+    const drag = groupByCode.get(dragCode);
+    const target = groupByCode.get(targetCode);
+    if (!drag || !target || dragCode === targetCode) return;
+    // treeCode 是路径编码：目标在拖动节点子树里会成环，父级没变则无意义
+    if (target.treeCode === drag.parentCode || target.treeCode.startsWith(drag.treeCode)) return;
+    try {
+      await checkGroupApi.modify({ id: drag.id, parentCode: target.treeCode });
+      message.success(`「${drag.name}」已移到「${target.name}」下`);
+      await loadGroups();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : String(error));
+    }
+  };
 
   const treeData = useMemo<DataNode[]>(() => {
     const build = (list: DccCheckGroupTreeVo[]): DataNode[] =>
-      list.map((node) => ({
-        key: node.treeCode,
-        title: (
-          <span className="dcc-tree-title">
-            <span>{node.name}</span>
-            <Tag bordered={false}>{node.totalItemCount}</Tag>
-          </span>
-        ),
-        children: build(node.children),
-      }));
+      list.map((node) => {
+        const group = groupByCode.get(node.treeCode) as FlatGroup;
+        return {
+          key: node.treeCode,
+          title: (
+            <span className="dcc-tree-node">
+              <span className="dcc-tree-node-label">
+                <span>{node.name}</span>
+                <span className="dcc-tree-node-count">{node.totalItemCount}</span>
+              </span>
+              <span className="dcc-tree-node-actions">
+                <TreeAction label="新增子分类" onClick={() => openGroupCreate(group)}><Plus size={13} /></TreeAction>
+                <TreeAction label="编辑分类" onClick={() => openGroupEdit(group)}><Pencil size={13} /></TreeAction>
+                <TreeAction label="删除分类" danger onClick={() => void auditConfirm({
+                  title: `删除「${node.name}」？`,
+                  content: '会连同整棵子树一起删除；子树里有检查项时服务端会拒绝。请输入审核口令。',
+                  okText: '删除',
+                  onOk: () => removeGroup(group),
+                }).catch((error) => message.error(error instanceof Error ? error.message : String(error)))}><Trash2 size={13} /></TreeAction>
+              </span>
+            </span>
+          ),
+          children: build(node.children),
+        };
+      });
     return [
       {
         key: '',
@@ -215,17 +371,29 @@ export default function CheckItemPage() {
             key: UNGROUPED,
             title: <span className="dcc-tree-title"><span>未分组</span></span>,
           },
-          ...build(groupTree),
+          ...build(filterGroups(groupTree, groupKeyword)),
         ],
       },
     ];
-  }, [groupTree]);
+  }, [groupTree, groupKeyword, groupByCode, auditConfirm, message]);
+
+  const parentOptions = useMemo(() => {
+    const build = (list: DccCheckGroupTreeVo[]): NonNullable<TreeSelectProps['treeData']> =>
+      list.map((node) => ({
+        value: node.treeCode,
+        title: node.name,
+        // 编辑时不能把节点挂到自己或自己的子孙下
+        disabled: !!editingGroup && node.treeCode.startsWith(editingGroup.treeCode),
+        children: build(node.children),
+      }));
+    return build(groupTree);
+  }, [groupTree, editingGroup]);
 
   const selectedLabel =
     selectedGroup === UNGROUPED
       ? '未分组'
       : selectedGroup
-        ? groupNameByCode.get(selectedGroup) ?? '分组'
+        ? groupNameByCode.get(selectedGroup) ?? '分类'
         : '全部检查项';
 
   const openCreate = () => {
@@ -400,35 +568,55 @@ export default function CheckItemPage() {
 
   return (
     <div className="dcc-split">
-      <Card className="dcc-card dcc-group-panel" title="分组树" size="small">
+      <Card
+        className="dcc-card dcc-group-panel"
+        title="事件分类"
+        size="small"
+        extra={
+          <Space size={0}>
+            <Tooltip title="新增根分类">
+              <Button type="text" size="small" icon={<Plus />} aria-label="新增根分类"
+                onClick={() => openGroupCreate(null)} />
+            </Tooltip>
+            <Tooltip title="刷新分类">
+              <Button type="text" size="small" icon={<RefreshCw />} aria-label="刷新分类"
+                loading={groupsLoading} onClick={() => void loadGroups()} />
+            </Tooltip>
+          </Space>
+        }
+      >
         {loadErrors.groups && (
           <Alert
             type="warning"
             showIcon
-            message="分组树加载失败，当前显示的是空树"
+            message="事件分类加载失败，当前显示的是空树"
             description={loadErrors.groups}
             action={<Button size="small" onClick={() => void loadGroups()}>重试</Button>}
             style={{ marginBottom: 8 }}
           />
         )}
+        <Input
+          allowClear
+          prefix={<Search />}
+          placeholder="过滤分类名称"
+          size="small"
+          value={groupKeyword}
+          onChange={(event) => setGroupKeyword(event.target.value)}
+          style={{ marginBottom: 6 }}
+        />
         <Tree
           blockNode
           showLine
           defaultExpandAll
+          draggable
           treeData={treeData}
           selectedKeys={[selectedGroup ?? '']}
           onSelect={(keys) => {
             if (!keys.length) return;
             setSelectedGroup(keys[0] === '' ? null : String(keys[0]));
           }}
+          onDrop={(info) => void moveGroup(String(info.dragNode.key), String(info.node.key))}
         />
-        <div className="dcc-group-panel-footer">
-          <Link to="/check-groups">
-            <Button type="link" size="small" icon={<Network />}>
-              管理分组
-            </Button>
-          </Link>
-        </div>
       </Card>
 
       <Card
@@ -536,7 +724,7 @@ export default function CheckItemPage() {
               ),
             },
             {
-              title: '分组路径',
+              title: '分类路径',
               width: 110,
               render: (_, record) => <Typography.Text ellipsis={{ tooltip: groupPathOf(record) }}>{groupPathOf(record)}</Typography.Text>,
             },
@@ -688,6 +876,42 @@ export default function CheckItemPage() {
               }}
               onChange={(value) => setSilenceUntil(value)}
             />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        open={groupFormOpen}
+        title={editingGroup ? `编辑分类 · ${editingGroup.name}` : groupParentCode ? '新增子分类' : '新增根分类'}
+        okText="保存"
+        confirmLoading={groupSubmitting}
+        onCancel={() => setGroupFormOpen(false)}
+        onOk={() => void submitGroup()}
+        destroyOnHidden
+      >
+        <Form form={groupForm} layout="vertical" requiredMark="optional">
+          <Form.Item
+            name="name"
+            label="分类名称"
+            rules={[{ required: true, message: '分类名称必填' }, { max: 50, message: '最多 50 字' }]}
+          >
+            <Input maxLength={50} placeholder="如 订单域 / 履约 / 超时检查" />
+          </Form.Item>
+          <Form.Item
+            name="parentCode"
+            label="父分类"
+            extra="不选表示根分类；移动后服务端会自动重算整棵子树的路径编码。"
+          >
+            <TreeSelect
+              allowClear
+              treeDefaultExpandAll
+              treeData={parentOptions}
+              placeholder="根分类"
+              onChange={(value) => setGroupParentCode(value ?? null)}
+            />
+          </Form.Item>
+          <Form.Item name="remark" label="备注" rules={[{ max: 200, message: '最多 200 字' }]}>
+            <Input.TextArea rows={2} maxLength={200} showCount placeholder="这个分类放哪类检查" />
           </Form.Item>
         </Form>
       </Modal>
