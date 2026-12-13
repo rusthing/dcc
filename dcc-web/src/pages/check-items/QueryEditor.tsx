@@ -45,6 +45,7 @@ import {
   type TableSpec,
   type ValueType,
   inferSourceOutputColumns,
+  renameTableAliasReferences,
   validateSourceSql,
 } from './queryModel';
 
@@ -1009,6 +1010,7 @@ function JoinEditor(props: {
   errors: string[];
   canAddCondition: boolean;
   onChange: (patch: Partial<JoinSpec>) => void;
+  onAliasChange: (alias: string) => void;
   onTableChange: (key: string) => void;
   onRemove: () => void;
 }) {
@@ -1076,7 +1078,16 @@ function JoinEditor(props: {
             if (typeof key === 'string' && key) props.onTableChange(key);
           }}
         />
-        <Tag className="dcc-qe-alias-tag">别名 {alias}</Tag>
+        <label className="dcc-qe-table-alias" title="字段引用使用的表别名；留空则使用真实表名且不写 AS">
+          <span>别名</span>
+          <Input
+            value={join.alias ?? ''}
+            placeholder={join.name || alias}
+            aria-label={`JOIN ${index + 1} 表别名，留空使用 ${join.name || alias}`}
+            spellCheck={false}
+            onChange={(event) => props.onAliasChange(event.target.value)}
+          />
+        </label>
         <span className="dcc-qe-flex-spacer" />
         <Popconfirm
           title="删除这个 JOIN？"
@@ -1727,6 +1738,30 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
     mutateQuery((current) => ({ ...current, joins: [...current.joins, join] }));
   };
 
+  const changeTableAlias = (target: 'main' | number, rawAlias: string) => {
+    mutateQuery((current) => {
+      const table = target === 'main' ? current.mainTable : current.joins[target];
+      if (!table) return current;
+      const previous = effectiveAlias(table);
+      // 输入过程中允许空白；失焦时再规范化。引用先跟随当前输入，清空时
+      // 自动回落到真实表名，避免正在编辑时所有字段都变成悬空引用。
+      const alias = rawAlias;
+      const next = alias.trim() || table.name.trim();
+      const renamed = next && next !== previous
+        ? renameTableAliasReferences(current, previous, next)
+        : current;
+      if (target === 'main') {
+        return { ...renamed, mainTable: { ...renamed.mainTable, alias } };
+      }
+      return {
+        ...renamed,
+        joins: renamed.joins.map((join, joinIndex) =>
+          joinIndex === target ? { ...join, alias } : join,
+        ),
+      };
+    });
+  };
+
   const updateJoin = (index: number, patch: Partial<JoinSpec>) => {
     mutateQuery((current) => ({
       ...current,
@@ -2000,9 +2035,29 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
                   }}
                 />
               )}
-              <Tag className="dcc-qe-alias-tag">
-                别名 {effectiveAlias(query.mainTable) || 't0'}
-              </Tag>
+              {isSqlDataset ? (
+                <label className="dcc-qe-table-alias" title="派生表必须有外层别名，供过滤和返回字段引用">
+                  <span>别名</span>
+                  <Input
+                    value={query.mainTable.alias ?? ''}
+                    placeholder="t0"
+                    aria-label="SQL 数据集外层表别名"
+                    spellCheck={false}
+                    onChange={(event) => changeTableAlias('main', event.target.value)}
+                  />
+                </label>
+              ) : (
+                <label className="dcc-qe-table-alias" title="可修改字段引用别名；留空则使用真实表名且不写 AS">
+                  <span>别名</span>
+                  <Input
+                    value={query.mainTable.alias ?? ''}
+                    placeholder={query.mainTable.name || '留空使用表名'}
+                    aria-label="主表别名，留空使用真实表名"
+                    spellCheck={false}
+                    onChange={(event) => changeTableAlias('main', event.target.value)}
+                  />
+                </label>
+              )}
               {isSqlDataset ? (
                 <Button
                   size="small"
@@ -2065,6 +2120,7 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
                   errors={build.errors}
                   canAddCondition={canAddJoin}
                   onChange={(patch) => updateJoin(index, patch)}
+                  onAliasChange={(alias) => changeTableAlias(index, alias)}
                   onTableChange={(key) => selectJoinTable(index, key)}
                   onRemove={() => removeJoin(index)}
                 />
@@ -2209,11 +2265,12 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
                             }}
                           />
                           <Input
+                            className="dcc-qe-output-alias-input"
                             value={column.outputAlias ?? ''}
-                            placeholder="输出 AS 别名（可选）"
+                            placeholder="输出列别名；留空不使用 AS"
                             onChange={(event) => {
                               const next = [...(result.columns ?? [])];
-                              next[index] = { ...column, outputAlias: event.target.value || undefined };
+                              next[index] = { ...column, outputAlias: event.target.value };
                               updateColumns(next);
                             }}
                           />
@@ -2277,7 +2334,7 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
                     value={result.outputAlias ?? ''}
                     placeholder="例如 VALUE；留空不添加 AS"
                     onChange={(event) =>
-                      patchResult('count', { outputAlias: event.target.value || undefined })
+                      patchResult('count', { outputAlias: event.target.value })
                     }
                   />
                 </label>
@@ -2391,7 +2448,7 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
                     value={result.outputAlias ?? ''}
                     placeholder="例如 VALUE；留空不添加 AS"
                     onChange={(event) =>
-                      patchResult('scalar', { outputAlias: event.target.value || undefined })
+                      patchResult('scalar', { outputAlias: event.target.value })
                     }
                   />
                 </label>
@@ -2444,7 +2501,7 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
                     value={result.outputAlias ?? ''}
                     placeholder="例如 VALUE；留空不添加 AS"
                     onChange={(event) =>
-                      patchResult('freshness', { outputAlias: event.target.value || undefined })
+                      patchResult('freshness', { outputAlias: event.target.value })
                     }
                   />
                 </label>
@@ -2473,7 +2530,7 @@ export const QueryEditor = forwardRef<QueryEditorRef, QueryEditorProps>(function
                     value={result.outputAlias ?? ''}
                     placeholder="例如 VALUE；留空不添加 AS"
                     onChange={(event) =>
-                      patchResult('rowset', { outputAlias: event.target.value || undefined })
+                      patchResult('rowset', { outputAlias: event.target.value })
                     }
                   />
                 </label>

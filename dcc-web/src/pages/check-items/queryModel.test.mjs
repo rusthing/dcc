@@ -10,6 +10,7 @@ import createQuery, {
   deserializeSnapshot,
   inferSourceOutputColumns,
   parseLegacySql,
+  renameTableAliasReferences,
   serializeSnapshot,
   validate,
   validateSourceSql,
@@ -100,7 +101,7 @@ test('TR-2.1：16/16 脱敏 NAME/TITLE 组合完整恢复，原 SQL 不变', () 
     const query = parsed.query;
     assert.equal(sql, original);
     assert.equal(query.mainTable.name, 'PLC_STATUS');
-    assert.equal(query.mainTable.alias, 'PLC_STATUS');
+    assert.equal(query.mainTable.alias, undefined);
     assert.equal(query.result.kind, 'scalar');
     assert.equal(query.result.aggregation, 'first');
     assert.deepEqual(query.result.column, ref('PLC_STATUS', 'VALUE'));
@@ -693,6 +694,76 @@ test('SQL 数据集：输出列未声明或重复时阻止错误字段进入执�
   const duplicate = validate(query);
   assert.equal(duplicate.valid, false);
   assert.match(duplicate.errors.join('\n'), /输出列「A」重复/);
+});
+
+test('表别名可修改、可省略：引用同步迁移，空结果别名不生成 AS', () => {
+  const query = validQuery(1, 2);
+  query.filter = group('and', [condition('p', 'NAME', 'eq', value('A', 'text'))]);
+  query.result.orderBy = [{ field: ref('p', 'VALUE'), direction: 'asc' }];
+  query.result.outputAlias = '   ';
+  query.joins = [{
+    type: 'left', name: 'PLC_GROUP', alias: 'g',
+    on: [{ left: ref('p', 'GROUP_ID'), right: ref('g', 'ID') }],
+  }];
+
+  const renamed = renameTableAliasReferences(query, 'p', 'device');
+  renamed.mainTable.alias = 'device';
+  const renamedSql = okSql(renamed, {
+    kind: 1,
+    schema: { tables: [{ name: 'PLC_GROUP', columns: ['ID'] }] },
+  }).sql;
+  assert.match(renamedSql, /from `PLC_STATUS` as `device`/);
+  assert.match(renamedSql, /`device`\.`NAME` = 'A'/);
+  assert.match(renamedSql, /`device`\.`VALUE` asc/);
+  assert.match(renamedSql, /`device`\.`GROUP_ID` = `g`\.`ID`/);
+  assert.doesNotMatch(renamedSql, /as `\s+`/);
+
+  const noAlias = structuredClone(renamed);
+  noAlias.mainTable.alias = '';
+  const fallback = renameTableAliasReferences(noAlias, 'device', 'PLC_STATUS');
+  const noAliasSql = okSql(fallback, {
+    kind: 1,
+    schema: { tables: [{ name: 'PLC_GROUP', columns: ['ID'] }] },
+  }).sql;
+  assert.match(noAliasSql, /from `PLC_STATUS` left join/);
+  assert.match(noAliasSql, /`PLC_STATUS`\.`NAME` = 'A'/);
+  assert.match(noAliasSql, /`PLC_STATUS`\.`GROUP_ID` = `g`\.`ID`/);
+
+  const joinAliasInput = structuredClone(fallback);
+  joinAliasInput.joins[0].alias = '';
+  const withoutJoinAlias = renameTableAliasReferences(joinAliasInput, 'g', 'PLC_GROUP');
+  const joinAliasSql = okSql(withoutJoinAlias, {
+    kind: 1,
+    schema: { tables: [{ name: 'PLC_GROUP', columns: ['ID'] }] },
+  }).sql;
+  assert.match(joinAliasSql, /left join `PLC_GROUP` on/);
+  assert.match(joinAliasSql, /`PLC_STATUS`\.`GROUP_ID` = `PLC_GROUP`\.`ID`/);
+
+  const parsed = supported(
+    'select VALUE from PLC_STATUS where NAME = \'A\'',
+    1,
+    2,
+  );
+  assert.equal(parsed.mainTable.alias, undefined);
+  assert.doesNotMatch(okSql(parsed).sql, /from `PLC_STATUS` as/);
+});
+
+test('SQL 数据集外层别名不能省略，输出别名纯空白等同于不使用 AS', () => {
+  const query = validQuery(1, 0);
+  query.mainTable = {
+    source: 'sql', name: 'SQL_DATASET', alias: 't0',
+    sourceSql: 'select NAME from RAW_STATUS', outputColumns: ['NAME'],
+  };
+  query.result = {
+    kind: 'exists', castText: false,
+    columns: [{ ...ref('t0', 'NAME'), outputAlias: '   ' }],
+  };
+  const sql = okSql(query).sql;
+  assert.match(sql, /^select `t0`\.`NAME` from \(/);
+  assert.doesNotMatch(sql, / as `\s*`/);
+
+  query.mainTable.alias = '';
+  badSql(query, 'SQL 数据集必须设置外层表别名');
 });
 
 test('Review I-2：MySQL 注释边界与未知反斜杠转义不得被猜测性回填', () => {

@@ -452,6 +452,32 @@ body:has(#root.dcc-federated),
   font-size: 12px;
 }
 
+.dcc-qe-table-alias {
+  display: inline-flex;
+  flex: 0 1 150px;
+  align-items: center;
+  gap: 6px;
+  min-width: 120px;
+  color: var(--dcc-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.dcc-qe-table-alias > span:first-child {
+  flex: 0 0 auto;
+}
+
+.dcc-qe-table-alias .dcc-input,
+.dcc-qe-table-alias input {
+  min-width: 0;
+  width: 104px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.dcc-qe-output-alias-input {
+  min-width: 0;
+}
+
 .dcc-qe-field-select {
   width: 100%;
   min-width: 0;
@@ -1431,9 +1457,18 @@ thead .dcc-sticky-right {
     grid-template-columns: 1fr;
   }
 
-  .dcc-qe-output-column-row > input,
+  .dcc-qe-output-column-row > .dcc-qe-output-alias-input,
   .dcc-qe-order-row > .dcc-qe-field-select,
   .dcc-qe-order-row > select {
     grid-column: 2;
+  }
+
+  .dcc-qe-table-alias {
+    flex: 1 1 100%;
+  }
+
+  .dcc-qe-table-alias input {
+    flex: 1 1 auto;
+    width: auto;
   }
 }

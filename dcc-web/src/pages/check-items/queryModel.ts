@@ -300,6 +300,11 @@ function isIdentifier(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && !value.includes('\0');
 }
 
+/** 普通表/结果别名允许省略；空字符串和纯空白都表示不生成 AS。 */
+function isOptionalIdentifier(value: unknown): value is string | undefined {
+  return value === undefined || (typeof value === 'string' && !value.includes('\0'));
+}
+
 function isDecimal(raw: string): boolean {
   return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw.trim());
 }
@@ -667,8 +672,8 @@ export function validate(query: QueryModel, options: ValidateOptions = {}): Vali
       });
     }
   } else if (!isIdentifier(main.name)) errors.push('请选择主表');
-  if (main.alias !== undefined && !isIdentifier(main.alias)) {
-    errors.push('主表别名不能为空或包含 NUL 字符');
+  if (!mainIsSql && !isOptionalIdentifier(main.alias)) {
+    errors.push('主表别名包含非法 NUL 字符');
   }
   if (main.schema !== undefined && typeof main.schema === 'string' && main.schema.trim() && !isIdentifier(main.schema)) {
     errors.push('主表 schema 无效或包含 NUL 字符');
@@ -694,8 +699,8 @@ export function validate(query: QueryModel, options: ValidateOptions = {}): Vali
       errors.push(`${path} 只支持 INNER 或 LEFT JOIN`);
     }
     if (!isIdentifier(join.name)) errors.push(`${path} 缺少表名`);
-    if (join.alias !== undefined && !isIdentifier(join.alias)) {
-      errors.push(`${path} 别名无效`);
+    if (!isOptionalIdentifier(join.alias)) {
+      errors.push(`${path} 别名包含非法 NUL 字符`);
     }
     if (join.schema !== undefined && typeof join.schema === 'string' && join.schema.trim() && !isIdentifier(join.schema)) {
       errors.push(`${path} 的 schema 无效或包含 NUL 字符`);
@@ -772,6 +777,66 @@ export function validate(query: QueryModel, options: ValidateOptions = {}): Vali
 
   validateResult(query, expectKind, aliases, schemas, errors, warnings);
   return { valid: errors.length === 0, errors, warnings };
+}
+
+function renameGroupTableRefs(group: ConditionGroup, previous: string, next: string): ConditionGroup {
+  const rename = (ref: ColumnRef): ColumnRef =>
+    ref.table === previous ? { ...ref, table: next } : ref;
+  return {
+    ...group,
+    children: group.children.map((child) => {
+      if ('children' in child) return renameGroupTableRefs(child, previous, next);
+      return {
+        ...child,
+        field: rename(child.field),
+        ...(child.right?.kind === 'field'
+          ? { right: { ...child.right, field: rename(child.right.field) } }
+          : {}),
+      };
+    }),
+  };
+}
+
+function renameResultTableRefs(result: QueryResult, previous: string, next: string): QueryResult {
+  const rename = (ref: ColumnRef): ColumnRef =>
+    ref.table === previous ? { ...ref, table: next } : ref;
+  switch (result.kind) {
+    case 'exists':
+      return { ...result, columns: result.columns?.map((column) => ({ ...rename(column), outputAlias: column.outputAlias })) };
+    case 'count':
+    case 'freshness':
+    case 'rowset':
+      return { ...result, column: result.column ? rename(result.column) : result.column };
+    case 'scalar':
+      return {
+        ...result,
+        column: result.column ? rename(result.column) : result.column,
+        orderBy: result.orderBy?.map((order) => ({ ...order, field: rename(order.field) })),
+      };
+  }
+}
+
+/**
+ * 修改表别名时同步迁移 AST 中所有对该表的引用。
+ * 只改 table 限定符，不清空字段，也不改输出列别名和原 SQL 文本。
+ */
+export function renameTableAliasReferences(
+  query: QueryModel,
+  previous: string,
+  next: string,
+): QueryModel {
+  if (!previous || !next || previous === next) return query;
+  const rename = (ref: ColumnRef): ColumnRef =>
+    ref.table === previous ? { ...ref, table: next } : ref;
+  return {
+    ...query,
+    joins: query.joins.map((join) => ({
+      ...join,
+      on: join.on.map((key) => ({ left: rename(key.left), right: rename(key.right) })),
+    })),
+    filter: query.filter ? renameGroupTableRefs(query.filter, previous, next) : query.filter,
+    result: renameResultTableRefs(query.result, previous, next),
+  };
 }
 
 function validateRef(
@@ -1024,7 +1089,7 @@ function validateResult(
     return;
   }
   const alias = result.outputAlias;
-  if (alias !== undefined && !isIdentifier(alias)) errors.push('结果输出列名不能为空');
+  if (!isOptionalIdentifier(alias)) errors.push('结果输出列名包含非法 NUL 字符');
 
   if (query.keepSourceProjection) {
     if (expectKind !== 0 || result.kind !== 'exists') {
@@ -1049,8 +1114,8 @@ function validateResult(
     }
     (result.columns as ResultColumn[] | undefined)?.forEach((column, index) => {
       validateRefWithSchema(column, `明细第 ${index + 1} 列`, aliases, schemas, errors);
-      if (column?.outputAlias !== undefined && !isIdentifier(column.outputAlias)) {
-        errors.push(`明细第 ${index + 1} 列的输出别名无效`);
+      if (column?.outputAlias !== undefined && !isOptionalIdentifier(column.outputAlias)) {
+        errors.push(`明细第 ${index + 1} 列的输出别名包含非法 NUL 字符`);
       }
     });
     return;
@@ -1282,11 +1347,12 @@ export function buildSql(query: QueryModel, options: BuildSqlOptions | SqlDialec
   const kind = resolveDialect(query, normalizedOptions.kind) as SqlDialect;
   const mainAlias = effectiveAlias(query.mainTable);
   const mainReference = tableReference(kind, query.mainTable);
-  const from = `${mainReference} as ${quoteIdentifier(kind, mainAlias)}`;
+  const mainHasExplicitAlias = query.mainTable.source === 'sql' || !!query.mainTable.alias?.trim();
+  const from = `${mainReference}${mainHasExplicitAlias ? ` as ${quoteIdentifier(kind, mainAlias)}` : ''}`;
   const joins = query.joins
     .map((join) => {
       const alias = effectiveAlias(join);
-      const table = `${tableReference(kind, join)} as ${quoteIdentifier(kind, alias)}`;
+      const table = `${tableReference(kind, join)}${join.alias?.trim() ? ` as ${quoteIdentifier(kind, alias)}` : ''}`;
       const on = join.on
         .map((key) => `${columnSql(kind, key.left)} = ${columnSql(kind, key.right)}`)
         .join(' and ');
@@ -2290,7 +2356,9 @@ export function parseLegacySql(
     if (kind === 3 && table.schema) {
       throw new LegacySqlError('SQLite 的 schema/附加数据库限定无法由当前生成器保留，请保留手写');
     }
-    const mainAlias = table.alias ?? table.name;
+    // 字段引用仍可用真实表名，但 alias 只记录 SQL 中显式写出的部分；
+    // 否则无别名旧 SQL 重新生成时会平白多出 `AS 真实表名`。
+    const mainAlias = effectiveAlias(table);
     let freshnessResult: FreshnessResult | null = null;
     if (expectKind === 3 && projectionParts.length === 1) {
       freshnessResult = parseFreshnessResult(projectionParts[0], mainAlias, kind, timeStorage);
@@ -2397,7 +2465,7 @@ function parseLegacyTable(tokens: Token[]): TableSpec {
     index += 1;
   }
   if (index !== tokens.length) throw new LegacySqlError('主表后存在未知片段，拒绝部分回填');
-  return { schema: schema ?? '', name, alias: alias ?? name };
+  return { schema: schema ?? '', name, ...(alias ? { alias } : {}) };
 }
 
 function reboundDescriptor(
