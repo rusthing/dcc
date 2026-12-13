@@ -44,6 +44,16 @@ function segments(path: NamePath): Array<string | number> {
   return Array.isArray(path) ? path : [path];
 }
 
+/** 校验父路径时包含全部子字段，例如 rows 必须覆盖 rows[0].value。 */
+export function fieldMatchesNameList(path: NamePath, nameList?: NamePath[]): boolean {
+  if (!nameList) return true;
+  const actual = segments(path);
+  return nameList.some((wanted) => {
+    const prefix = segments(wanted);
+    return prefix.length <= actual.length && prefix.every((part, index) => actual[index] === part);
+  });
+}
+
 function getAt(root: unknown, path: NamePath): unknown {
   let current = root;
   for (const segment of segments(path)) {
@@ -190,10 +200,9 @@ export function useForm<T extends FormValues = FormValues>(initial?: Partial<T>)
         return null;
       },
       async validateFields(nameList?: NamePath[]) {
-        const wanted = nameList?.map(pathKey);
         const failed: Array<{ name: Array<string | number>; errors: string[] }> = [];
         for (const registration of registrations.values()) {
-          if (wanted && !wanted.includes(pathKey(registration.path))) continue;
+          if (!fieldMatchesNameList(registration.path, nameList)) continue;
           const error = await instance.validateField(registration.path);
           const key = pathKey(registration.path);
           if (error) {
@@ -250,6 +259,7 @@ export function Form<T extends FormValues = FormValues>({
   className,
   layout: _layout,
   initialValues,
+  requiredMark: _requiredMark,
   onFinish,
   onFinishFailed,
   ...props

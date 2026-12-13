@@ -650,7 +650,7 @@ export function AutoComplete({ value, onChange, options = [], placeholder, disab
 
 type TreeNode = { value: string; title: ReactNode; disabled?: boolean; selectable?: boolean; children?: TreeNode[] };
 export type TreeSelectProps = { treeData?: TreeNode[] };
-export function TreeSelect({ treeData = [], value, onChange, allowClear: _allowClear, placeholder, disabled, style, className, ...props }: {
+export function TreeSelect({ treeData = [], value, onChange, allowClear: _allowClear, placeholder, disabled, style, className, showSearch: _showSearch, treeNodeFilterProp: _treeNodeFilterProp, treeDefaultExpandAll: _treeDefaultExpandAll, ...props }: {
   treeData?: TreeNode[]; value?: string; onChange?: (value?: string) => void; allowClear?: boolean;
   showSearch?: boolean; treeNodeFilterProp?: string; treeDefaultExpandAll?: boolean; style?: CSSProperties;
   className?: string; disabled?: boolean; placeholder?: string; [key: string]: unknown;
@@ -667,7 +667,7 @@ export function TreeSelect({ treeData = [], value, onChange, allowClear: _allowC
   return <KitSelect value={value ?? ""} disabled={disabled} style={style} className={className}
     onChange={(event) => onChange?.(event.target.value || undefined)} {...props as any}>
     <option value="">{placeholder ?? "请选择"}</option>
-    {options.map((option) => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
+    {options.map((option) => <option key={option.value || "__empty"} value={option.value} disabled={option.disabled}>{option.label}</option>)}
   </KitSelect>;
 }
 
@@ -784,6 +784,10 @@ function TreeRows({ nodes, depth, selectedKeys, onSelect, draggable, onDrop, exp
   })}</>;
 }
 
+export function defaultExpandedKeys(groupKeys: string[], expandAll = false): Set<string> {
+  return new Set(expandAll ? groupKeys : []);
+}
+
 export function Tree({ treeData = [], selectedKeys = [], onSelect, draggable, onDrop, defaultExpandAll }: {
   treeData?: LegacyTreeNode[]; selectedKeys?: string[];
   onSelect?: (keys: string[]) => void; draggable?: boolean;
@@ -797,9 +801,10 @@ export function Tree({ treeData = [], selectedKeys = [], onSelect, draggable, on
     walk(treeData); return keys;
   }, [treeData]);
   const groupKeySignature = allKeys.join("\u0000");
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(defaultExpandAll ? allKeys : []));
+  const [expanded, setExpanded] = useState<Set<string>>(() => defaultExpandedKeys(allKeys, defaultExpandAll));
   useEffect(() => {
-    if (defaultExpandAll) setExpanded(new Set(allKeys));
+    // 异步 treeData 从空到有时也要应用默认值：false=全部折叠，true=全部展开。
+    setExpanded(defaultExpandedKeys(allKeys, defaultExpandAll));
     // 只在分组 key 集合变化时应用默认值，父级重建 treeData 不覆盖用户展开状态。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [groupKeySignature, defaultExpandAll]);

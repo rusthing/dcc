@@ -55,6 +55,7 @@
     "src/login/kit.css": "e9e625bc216e09b1f27021f4977d484b4c820256e375090e84267b795ae5d3ab",
     "src/pages/ProfilePage.tsx": "b160eecb0bd6e3541099fa5f87aee7f54a591b1664d46009400405540e4acd92",
     "src/pages/NotFoundPage.tsx": "9fe35b72c6ad7a2edc2a258aa8039ecdbccc66dd99f180d1049ba9f177388dcb",
+    "scripts/frontend-kit.mjs": "fcf357fcb5054bf609856e18e3b8924c1e16a6ac8c461288d268ba9542b7d278",
     "scripts/export-page-components.mjs": "c931e576a69ccc2963397a83dfa88061eeb69300f783f6d3c8d6c8ed15c63092",
     "vite-plugin-scope-utilities.mjs": "37c8322683b03ee02ef1c3bb1a8ed2c71414ac7b8eec8c299cd6a44b388d58a5",
     "vite-plugin-scope-utilities.d.mts": "006d5d79e44298c82a6fa2df3511e49da57fb091b852062d25bbe988c5174b55",

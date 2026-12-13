@@ -80,6 +80,7 @@
     "src/login/kit.css",
     "src/pages/ProfilePage.tsx",
     "src/pages/NotFoundPage.tsx",
+    "scripts/frontend-kit.mjs",
     "scripts/export-page-components.mjs",
     "vite-plugin-scope-utilities.mjs",
     "vite-plugin-scope-utilities.d.mts"
@@ -120,7 +121,8 @@
     "src/lib/api-types.ts",
     "src/lib/perm-subject.ts",
     "src/auth/perm.ts",
-    "src/auth/perm.test.ts"
+    "src/auth/perm.test.ts",
+    "scripts/frontend-kit.mjs"
   ],
   "apps": {},
   "exceptions": [

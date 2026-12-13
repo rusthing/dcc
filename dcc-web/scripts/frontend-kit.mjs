@@ -130,7 +130,8 @@ function writeTargetLock(target, profile, files, optionalFiles, overrides, previ
     if (!existsSync(path)) continue;
     // 普通 sync 只初始化/更新普通文件哈希；localOverrides 的目标哈希是人工批准记录。
     // 必须同时存在覆盖批准记录与旧目标哈希才能沿用；新覆盖/首次接入不得被 sync 隐式批准。
-    const approvedBefore = previous?.localOverrides?.[file] && previous?.files?.[file];
+    const approvedBefore = previous?.localOverrides?.[file]?.target &&
+      previous.localOverrides[file].target === previous?.files?.[file];
     if (overrides.has(file) && !approveOverrides) {
       if (approvedBefore) fileHashes[file] = previous.files[file];
     } else {
@@ -140,7 +141,10 @@ function writeTargetLock(target, profile, files, optionalFiles, overrides, previ
   const reviewed = { ...(previous?.localOverrides ?? {}) };
   if (approveOverrides) {
     for (const file of overrides.keys()) {
-      reviewed[file] = { source: digest(readFileSync(resolve(master, file), "utf8")) };
+      reviewed[file] = {
+        source: digest(readFileSync(resolve(master, file), "utf8")),
+        target: digest(readFileSync(resolve(target, file), "utf8")),
+      };
     }
   }
   const data = {
@@ -208,16 +212,14 @@ function checkTarget(target, { write = false } = {}) {
     const approvedTarget = targetLock?.files?.[file];
 
     if (spec) {
-      if (!approvedTarget) {
+      const approval = targetLock?.localOverrides?.[file];
+      if (!approval?.target || !approvedTarget) {
         problems.push(`覆盖 ${file} 尚未批准：人工复核后执行 kit:approve --app ${appCode}`);
-      } else if (actualHash !== approvedTarget) {
+      } else if (approval.target !== approvedTarget || actualHash !== approvedTarget) {
         problems.push(`覆盖 ${file} 相对已批准版本有本地改动，需重新复核并 kit:approve`);
       }
-      if (!standalone) {
-        const reviewedSource = targetLock?.localOverrides?.[file]?.source;
-        if (reviewedSource !== sourceHash) {
-          problems.push(`覆盖 ${file} 的母版已升级，需人工复核合并后 kit:approve`);
-        }
+      if (!standalone && approval?.source !== sourceHash) {
+        problems.push(`覆盖 ${file} 的母版已升级，需人工复核合并后 kit:approve`);
       }
       return;
     }
@@ -287,8 +289,12 @@ function approveTarget(target) {
     if (problems.length) throw new Error(problems.join("；"));
     const to = resolve(target, file);
     if (!existsSync(to)) throw new Error(`人工合并文件不存在：${file}`);
-    lock.files[file] = digest(readFileSync(to, "utf8"));
-    lock.localOverrides[file] = { source: digest(readFileSync(resolve(master, file), "utf8")) };
+    const targetHash = digest(readFileSync(to, "utf8"));
+    lock.files[file] = targetHash;
+    lock.localOverrides[file] = {
+      source: digest(readFileSync(resolve(master, file), "utf8")),
+      target: targetHash,
+    };
     console.log(`已复核 ${appCode}: ${file}`);
   }
   writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
