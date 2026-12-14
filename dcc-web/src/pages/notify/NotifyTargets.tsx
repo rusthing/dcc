@@ -13,7 +13,7 @@
 import { SpecTable } from '../../components/SpecTable';
 import { App, Alert, Button, Checkbox, Empty, Form, Input, Select, Space, Tag, Typography, useAuditConfirm } from '@/components/ui/compat';
 import { Modal } from '@/components/ui/compat';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { checkItemApi } from '../../api/check-item';
 import {
   msgApi,
@@ -52,6 +52,8 @@ export function NotifyTargets() {
   const [copyOpen, setCopyOpen] = useState(false);
   const [copyTargets, setCopyTargets] = useState<string[]>([]);
   const [copyOverwrite, setCopyOverwrite] = useState(true);
+  const targetRequestRef = useRef(0);
+  const itemIdRef = useRef('');
 
   const item = useMemo(
     () => items.find((row) => String(row.id) === itemId) ?? null,
@@ -75,7 +77,9 @@ export function NotifyTargets() {
       setCategoryChannels(catChans);
       setBindings(binds);
       setItems(rows);
-      setItemId((current) => current || (rows[0] ? String(rows[0].id) : ''));
+      const nextId = itemIdRef.current || (rows[0] ? String(rows[0].id) : '');
+      itemIdRef.current = nextId;
+      setItemId(nextId);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -87,29 +91,54 @@ export function NotifyTargets() {
     void loadBase();
   }, [loadBase]);
 
-  // 选中检查项后只查它自己那条消息与目标
+  // 选中检查项后只查它自己那条消息与目标。快速切换时，旧项的消息、目标和
+  // 失败结果都不能覆盖新项；保存后的延迟刷新若已切走，也直接放弃。
   const loadTargets = useCallback(async (current: DccCheckItemVo | null) => {
     if (!current) {
+      targetRequestRef.current += 1;
       setMessage(null);
       setTargets([]);
+      setError('');
       return;
     }
+    if (String(current.id) !== itemIdRef.current) return;
+
+    const requestId = ++targetRequestRef.current;
+    const isCurrent = () =>
+      requestId === targetRequestRef.current && String(current.id) === itemIdRef.current;
     setLoading(true);
     setError('');
     try {
       const msg = await msgApi.messageByEventCode(current.eventCode);
+      if (!isCurrent()) return;
+      const rows = msg ? await msgApi.targets(msg.id) : [];
+      if (!isCurrent()) return;
       setMessage(msg);
-      setTargets(msg ? await msgApi.targets(msg.id) : []);
+      setTargets(rows);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (isCurrent()) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadTargets(item);
+    return () => {
+      targetRequestRef.current += 1;
+    };
   }, [item, loadTargets]);
+
+  const selectItem = (nextId?: string) => {
+    const id = nextId ?? '';
+    itemIdRef.current = id;
+    targetRequestRef.current += 1;
+    setMessage(null);
+    setTargets([]);
+    setError('');
+    setLoading(Boolean(id));
+    setItemId(id);
+  };
 
   const categoryById = useMemo(() => new Map(categories.map((row) => [String(row.id), row])), [categories]);
   const channelById = useMemo(() => new Map(channels.map((row) => [String(row.id), row])), [channels]);
@@ -292,7 +321,7 @@ export function NotifyTargets() {
             style={{ minWidth: 320 }}
             placeholder="选择检查项"
             value={itemId || undefined}
-            onChange={(value) => setItemId(value)}
+            onChange={(value) => selectItem(value)}
             options={items.map((row) => ({
               value: String(row.id),
               label: `${row.name}（${row.code}）`,

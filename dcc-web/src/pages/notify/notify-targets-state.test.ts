@@ -13,4 +13,14 @@ describe("dcc 通知目标三态", () => {
     expect(source).toContain('onClick={() => void loadBase()}');
     expect(source).toContain("消息中心还没有事件 ${item.eventCode} 的消息");
   });
+
+  it("切换检查项时使旧请求失效，旧消息、目标和错误不能覆盖新项", () => {
+    expect(source).toContain('const targetRequestRef = useRef(0)');
+    expect(source).toContain('const itemIdRef = useRef(\'\')');
+    expect(source).toContain('if (String(current.id) !== itemIdRef.current) return;');
+    expect(source).toContain('requestId === targetRequestRef.current && String(current.id) === itemIdRef.current');
+    expect(source).toContain('if (!isCurrent()) return;');
+    expect(source).toContain('if (isCurrent()) setError');
+    expect(source).toContain('onChange={(value) => selectItem(value)}');
+  });
 });
