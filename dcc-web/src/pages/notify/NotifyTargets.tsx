@@ -313,16 +313,19 @@ export function NotifyTargets() {
           )}
         </Space>
         {!item ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有检查项" />
-        ) : !message ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={loading ? "正在加载检查项…" : error ? "检查项加载失败" : "还没有检查项"}
+          >
+            {error && <Button size="small" onClick={() => void loadBase()}>重试</Button>}
+          </Empty>
+        ) : !message && !error && !loading ? (
           <Alert
             type="warning"
             showIcon
             message={`消息中心还没有事件 ${item.eventCode} 的消息`}
             description="报警中心启动时会按事件策略登记这条消息（名称取检查项名称）。没有它，这一项的报警发不出去。"
           />
-        ) : targets.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这一项还没有消息目标，报警不会发给任何人" />
         ) : (
           <SpecTable<MsgMessageTargetRow>
             pageKey="dcc-notify-targets"
@@ -333,6 +336,8 @@ export function NotifyTargets() {
             loading={loading}
             pagination={false}
             dataSource={targets}
+            onReload={() => void loadTargets(item)}
+            locale={{ emptyText: error ? "消息目标加载失败，请点击工具栏刷新重试" : "这一项还没有消息目标，报警不会发给任何人" }}
             columns={[
               {
                 title: '目标类别',
