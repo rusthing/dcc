@@ -236,6 +236,13 @@ export function SpecTable<T extends object>({
               {visible.map(({ column, key, sortField }, index) => {
                 const active = sort && sortField && sort.field === sortField;
                 const state = active ? sort.dir : null;
+                const sortable = Boolean(sortField && onSortChange);
+                const activateSort = () => {
+                  if (!sortField || !onSortChange) return;
+                  if (state == null) onSortChange({ field: sortField, dir: "asc" });
+                  else if (state === "asc") onSortChange({ field: sortField, dir: "desc" });
+                  else onSortChange(null);
+                };
                 const style: CSSProperties = {
                   width: column.width ?? widths[key],
                   left: leftOffsets[index],
@@ -246,15 +253,17 @@ export function SpecTable<T extends object>({
                 return (
                   <th
                     key={key}
-                    aria-sort={state === "asc" ? "ascending" : state === "desc" ? "descending" : undefined}
-                    className={cn("dcc-th select-none", sticky, sortField && onSortChange && "cursor-pointer")}
+                    aria-sort={state === "asc" ? "ascending" : state === "desc" ? "descending" : sortable ? "none" : undefined}
+                    tabIndex={sortable ? 0 : undefined}
+                    className={cn("dcc-th select-none", sticky, sortable && "cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent")}
                     style={style}
-                    onClick={() => {
-                      if (!sortField || !onSortChange) return;
-                      if (state == null) onSortChange({ field: sortField, dir: "asc" });
-                      else if (state === "asc") onSortChange({ field: sortField, dir: "desc" });
-                      else onSortChange(null);
-                    }}
+                    onClick={sortable ? activateSort : undefined}
+                    onKeyDown={sortable ? (event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        activateSort();
+                      }
+                    } : undefined}
                     {...column.onHeaderCell?.()}
                   >
                     <span className="flex min-w-0 items-center gap-1">
@@ -264,7 +273,11 @@ export function SpecTable<T extends object>({
                     <span
                       role="separator" aria-orientation="vertical" aria-label="调整列宽" title="拖拽调整列宽"
                       className="absolute inset-y-0 right-0 z-10 w-2 cursor-col-resize touch-none"
-                      onPointerDown={(event) => beginResize(event, key, widths[key] ?? (typeof column.width === "number" ? column.width : 150))}
+                      onClick={(event) => event.stopPropagation()}
+                      onPointerDown={(event) => {
+                        event.stopPropagation();
+                        beginResize(event, key, widths[key] ?? (typeof column.width === "number" ? column.width : 150));
+                      }}
                       onDoubleClick={(event) => { event.stopPropagation(); setWidths((prev) => { const next = { ...prev }; delete next[key]; writeJson(`dcc.table.widths.${pageKey}`, next); return next; }); }}
                     />
                   </th>
