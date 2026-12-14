@@ -244,7 +244,8 @@ export function SpecTable<T extends object>({
                   else onSortChange(null);
                 };
                 const style: CSSProperties = {
-                  width: column.width ?? widths[key],
+                  // 用户拖拽宽度优先于列声明；与 <col> 使用同一值，避免刷新后 th 覆盖 col。
+                  width: widths[key] ?? column.width,
                   left: leftOffsets[index],
                   right: rightOffsets[index],
                   textAlign: column.align ?? "left",
