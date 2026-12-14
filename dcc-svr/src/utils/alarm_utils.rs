@@ -4,9 +4,10 @@
 //! 中心负责投递。这里只做三件事：
 //!
 //! 1. **启动/写后登记**：事件来源 + **每条检查项一条事件策略**，策略名就是检查项
-//!    名称（报警中心里看到的事件就是人认得出的检查项）。模板、防抖窗口等仍是
-//!    运营在报警中心维护的数据，登记只补不改；会跟着对账的是**名称与分类**——
-//!    它们由检查中心拥有，检查项改名、换组后必须同步，否则两个系统不一致。
+//!    名称（报警中心里看到的事件就是人认得出的检查项）。模板、提醒间隔等展示与
+//!    调度参数是运营在报警中心维护的数据，登记只补不改；但**名称、分类、恢复方式、
+//!    防抖三项由检查中心拥有**（见 [`sync_policy_contract`]），因为它们决定报警
+//!    叫什么、发到哪、以及能否成立——检查项改名、换组后必须同步。
 //!    策略的级别与队列都留空，改由级别规则把每个级别接到对应队列；通知路由
 //!    统一写 `msg_event_code = dcc.check.breach`，消息中心不必逐项建消息；
 //! 2. **异常成立上报**（[`DccAlarmUtils::send`]）：只在异常**首次出现或状态
@@ -794,10 +795,12 @@ async fn register_event_policy_with_rules(
         message_queue_id: Some(None),
         repeat_interval_ms: Some(Some(U64(config.repeat_interval_ms))),
         merge_window_ms: Some(Some(U64(config.merge_window_ms))),
+        // 防抖三项必须为「未启用」：本中心是边沿上报（异常只在状态反转时报一次），
+        // alarm 的防抖要求第二次 trigger 才成立，永远等不到 → 报警卡在 Temporary。
+        // 显示写 0 而不是留空，是为了让库里一开始就是正确值，不依赖运营自觉。
         debounce_count: Some(Some(U64(0))),
         debounce_window_ms: Some(None),
-        // 时间防抖留给运营在报警中心按项配置，登记时不写死。
-        debounce_ms: Some(None),
+        debounce_ms: Some(Some(U64(0))),
         // 恢复粘性窗口对这套策略没有意义：恢复只认本中心的结束上报，见
         // `DccAlarmUtils::close`，所以不写 hold_ms。
         hold_ms: Some(None),
@@ -831,28 +834,16 @@ async fn register_event_policy_with_rules(
     }
 }
 
-/// # 把已登记的策略拉回检查中心拥有的契约
+/// # 判定已登记策略偏离契约的字段
 ///
-/// 只有以下字段属于检查中心，其余（模板、窗口、提醒间隔、启用状态、级别规则）
-/// 一律不碰：
-///
-/// - `name`：事件名称就是检查项名称，检查项改名后必须跟着改；
-/// - `category_id`：跟随检查项所属分组，未分组显式清空；
-/// - `msg_event_code`：必须为空，通知发到「本策略事件码对应的那条消息」，也就是
-///   检查项自己的消息记录；指到共享消息会让消息名退化成事件码；
-/// - `auto_recover`：必须为 false，否则报警中心会在合并窗口/`hold_ms` 到期时
-///   自己销警，数据没恢复报警也没了；
-/// - `hold_ms`：必须为空，恢复没有「窗口」这回事。
-///
-/// 旧版本登记过 `msg_event_code = dcc.check.breach`、`auto_recover = true`、
-/// `hold_ms = 60000`，而「只补不改」不会覆盖已存在的策略，这套旧值会让新的
-/// 结束上报语义失效（60 秒后假恢复），所以这里必须纠正，且每一项都留日志。
-async fn sync_policy_contract(
-    api_client: &AlarmEventPolicyApiClient,
+/// 纯函数，便于单测回归——历史上正是这里**漏判了防抖三项**，导致运营配的
+/// `debounce_ms = 60000` 一直没被纠正，报警永久卡在 `Temporary`。任何新增的
+/// 契约字段都必须在这里登记，否则「只补不改」会把它当运营数据放行。
+fn policy_contract_drift(
     existing: &AlarmEventPolicyVo,
     spec: &PolicySpec,
-) -> anyhow::Result<()> {
-    let mut drift: Vec<&'static str> = Vec::new();
+) -> Vec<&'static str> {
+    let mut drift = Vec::new();
     if existing.name != spec.name {
         drift.push("name");
     }
@@ -868,6 +859,48 @@ async fn sync_policy_contract(
     if existing.hold_ms.is_some() {
         drift.push("holdMs");
     }
+    // 防抖三项必须为「未启用」：0 与 None 都算合规，>0 / 有窗口即偏离。
+    if existing.debounce_ms.is_some_and(|ms| ms.0 > 0) {
+        drift.push("debounceMs");
+    }
+    if existing.debounce_count.is_some_and(|count| count.0 > 0) {
+        drift.push("debounceCount");
+    }
+    if existing.debounce_window_ms.is_some() {
+        drift.push("debounceWindowMs");
+    }
+    drift
+}
+
+/// # 把已登记的策略拉回检查中心拥有的契约
+///
+/// 只有以下字段属于检查中心，其余（模板、合并窗口、提醒间隔、启用状态、
+/// 级别规则）一律不碰：
+///
+/// - `name`：事件名称就是检查项名称，检查项改名后必须跟着改；
+/// - `category_id`：跟随检查项所属分组，未分组显式清空；
+/// - `msg_event_code`：必须为空，通知发到「本策略事件码对应的那条消息」，也就是
+///   检查项自己的消息记录；指到共享消息会让消息名退化成事件码；
+/// - `auto_recover`：必须为 false，否则报警中心会在合并窗口/`hold_ms` 到期时
+///   自己销警，数据没恢复报警也没了；
+/// - `hold_ms`：必须为空，恢复没有「窗口」这回事；
+/// - `debounce_ms` / `debounce_count` / `debounce_window_ms`：必须全部为「未启用」。
+///   本中心是**边沿上报**——异常只在状态反转时上报一次，恢复由本中心显式 close。
+///   报警中心的防抖要求第二次 trigger 才把 `Temporary` 晋升为 `InProgress`，而
+///   持续异常永远不会再有第二次 trigger，`auto_recover=false` 又不让窗口worker
+///   回收，于是报警永久卡在 `Temporary`，大屏收不到。防抖是**能否成立**的开关，
+///   不是运营可调的灵敏度旋钮，必须随契约强制清零。
+///
+/// 旧版本登记过 `msg_event_code = dcc.check.breach`、`auto_recover = true`、
+/// `hold_ms = 60000`，运营也曾按「持续 60s 才报警」配过 `debounce_ms = 60000`；
+/// 「只补不改」不会覆盖已存在的策略，这套旧值会让语义失效（假恢复 / 永不成立），
+/// 所以这里必须纠正，且每一项都留日志。
+async fn sync_policy_contract(
+    api_client: &AlarmEventPolicyApiClient,
+    existing: &AlarmEventPolicyVo,
+    spec: &PolicySpec,
+) -> anyhow::Result<()> {
+    let drift = policy_contract_drift(existing, spec);
     if drift.is_empty() {
         info!("事件策略已登记，跳过: {}", spec.event_code);
         return Ok(());
@@ -875,7 +908,7 @@ async fn sync_policy_contract(
 
     warn!(
         "事件策略 {} 偏离检查中心契约（{}），纠正为 name={}、msgEventCode=空、\
-         autoRecover=false、holdMs=空",
+         autoRecover=false、holdMs=空、防抖三项=未启用",
         spec.event_code,
         drift.join(","),
         spec.name
@@ -900,6 +933,15 @@ async fn sync_policy_contract(
     }
     if existing.hold_ms.is_some() {
         modify.hold_ms = Some(None);
+    }
+    if existing.debounce_ms.is_some_and(|ms| ms.0 > 0) {
+        modify.debounce_ms = Some(Some(U64(0)));
+    }
+    if existing.debounce_count.is_some_and(|count| count.0 > 0) {
+        modify.debounce_count = Some(Some(U64(0)));
+    }
+    if existing.debounce_window_ms.is_some() {
+        modify.debounce_window_ms = Some(None);
     }
     match api_client.modify(&modify).await {
         Ok(ro) if ro.is_ok() => {
@@ -969,4 +1011,64 @@ async fn find_policy(
         .await
         .map_err(|e| anyhow::anyhow!("查询事件策略 {event_code} 失败: {e:?}"))?;
     Ok(ro.extra)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec() -> PolicySpec {
+        PolicySpec {
+            event_code: "dcc.check.1".to_string(),
+            name: "检查项A".to_string(),
+            title_template: "t".to_string(),
+            content_template: "c".to_string(),
+            remark: None,
+            category_id: None,
+        }
+    }
+
+    fn compliant() -> AlarmEventPolicyVo {
+        AlarmEventPolicyVo {
+            name: "检查项A".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn compliant_policy_has_no_drift() {
+        let drift = policy_contract_drift(&compliant(), &spec());
+        assert!(drift.is_empty(), "默认策略应当无漂移: {drift:?}");
+    }
+
+    #[test]
+    fn debounce_ms_zero_and_none_are_both_compliant() {
+        let mut vo = compliant();
+        vo.debounce_ms = Some(U64(0));
+        assert!(policy_contract_drift(&vo, &spec()).is_empty());
+
+        vo.debounce_ms = None;
+        assert!(policy_contract_drift(&vo, &spec()).is_empty());
+    }
+
+    #[test]
+    fn all_three_debounce_fields_are_detected_as_drift() {
+        let mut vo = compliant();
+        vo.debounce_ms = Some(U64(60000));
+        vo.debounce_count = Some(U64(2));
+        vo.debounce_window_ms = Some(U64(60000));
+        let drift = policy_contract_drift(&vo, &spec());
+        assert!(drift.contains(&"debounceMs"), "{drift:?}");
+        assert!(drift.contains(&"debounceCount"), "{drift:?}");
+        assert!(drift.contains(&"debounceWindowMs"), "{drift:?}");
+    }
+
+    #[test]
+    fn single_debounce_field_alone_triggers_correction() {
+        // 线上真实事故形态：只配了 debounce_ms，另两项为空。
+        let mut vo = compliant();
+        vo.debounce_ms = Some(U64(60000));
+        let drift = policy_contract_drift(&vo, &spec());
+        assert_eq!(drift, vec!["debounceMs"]);
+    }
 }
