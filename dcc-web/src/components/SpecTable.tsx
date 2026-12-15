@@ -80,6 +80,33 @@ export function SpecTable<T extends object>({
   const [hidden, setHidden] = useState<string[]>(() => readJson(`dcc.table.hidden.${pageKey}`, []));
   const [resizing, setResizing] = useState<string | null>(null);
   const dragRef = useRef<{ key: string; startX: number; startWidth: number } | null>(null);
+  const columnTriggerRef = useRef<HTMLButtonElement>(null);
+  const columnPanelRef = useRef<HTMLDivElement>(null);
+  const columnPanelId = `${pageKey}-columns`;
+
+  useEffect(() => {
+    if (!columnMenu) return;
+    const timer = window.setTimeout(() => columnPanelRef.current?.focus({ preventScroll: true }), 0);
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (columnPanelRef.current?.contains(target) || columnTriggerRef.current?.contains(target)) return;
+      setColumnMenu(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setColumnMenu(false);
+      columnTriggerRef.current?.focus({ preventScroll: true });
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [columnMenu]);
 
   useEffect(() => {
     const move = (event: PointerEvent) => {
@@ -185,9 +212,17 @@ export function SpecTable<T extends object>({
           )}
           {tools.includes("columns") && (
             <div className="relative">
-              <Button size="xs" variant="ghost" onClick={() => setColumnMenu((open) => !open)}>列设置</Button>
+              <button
+                ref={columnTriggerRef} type="button" aria-label="列设置" aria-haspopup="dialog"
+                aria-expanded={columnMenu} aria-controls={columnPanelId}
+                className="inline-flex h-7 cursor-pointer select-none items-center justify-center gap-1 rounded-lg border border-transparent bg-transparent px-2 text-[12px] font-medium text-ink-soft transition-colors hover:bg-sunken"
+                onClick={() => setColumnMenu((open) => !open)}
+              >列设置</button>
               {columnMenu && (
-                <div className="absolute right-0 top-8 z-30 max-h-80 w-52 overflow-auto rounded-lg border border-line bg-surface p-2 shadow-float">
+                <div
+                  ref={columnPanelRef} id={columnPanelId} role="dialog" aria-label="列设置" tabIndex={-1}
+                  className="absolute right-0 top-8 z-30 max-h-80 w-52 overflow-auto rounded-lg border border-line bg-surface p-2 shadow-float outline-none"
+                >
                   {allColumns.map(({ key, column }) => (
                     <label key={key} className="flex items-center gap-2 rounded px-2 py-1.5 text-[12px] text-ink-soft hover:bg-sunken">
                       <input type="checkbox" checked={!hidden.includes(key)} onChange={() => setHidden((prev) => {

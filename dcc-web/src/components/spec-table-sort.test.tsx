@@ -6,6 +6,15 @@ import { SpecTable } from "./SpecTable";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("SpecTable 排序表头", () => {
+  it("列设置触发按钮暴露弹层状态与受控面板 id", () => {
+    const html = renderToStaticMarkup(createElement(SpecTable<{ id: string }>, {
+      pageKey: "column-a11y-test", rowKey: "id", dataSource: [],
+      columns: [{ title: "名称", dataIndex: "name" }],
+    }));
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('aria-controls="column-a11y-test-columns"');
+  });
+
   it("已保存的用户列宽同时作用于 col 与 th，覆盖列声明宽度", () => {
     const store: Record<string, string> = {
       "dcc.table.widths.width-restore-test": JSON.stringify({ name: 265 }),
