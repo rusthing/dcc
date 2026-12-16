@@ -5,7 +5,7 @@
 //! - [`sql_guard`]：检查 SQL 的只读白名单与语法预检（保存前拦下写语句）；
 //! - [`datasource_pool`]：按数据源缓存连接池（MySQL/Doris 走原生驱动，其余走 Any，配置变更自动重建）；
 //! - [`expect_utils`]：判据求值（5 类判据 → 状态 + 实际值 + 样本）；
-//! - [`alarm_utils`]：报警中心的事件登记与上报（只报异常，恢复靠窗口到期）。
+//! - [`alarm_utils`]：报警中心的事件登记与上报（异常/恢复都只在状态迁移时上报）。
 
 pub mod alarm_utils;
 pub mod connection_url;

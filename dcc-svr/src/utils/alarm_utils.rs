@@ -5,20 +5,23 @@
 //!
 //! 1. **启动/写后登记**：事件来源 + **每条检查项一条事件策略**，策略名就是检查项
 //!    名称（报警中心里看到的事件就是人认得出的检查项）。模板、提醒间隔等展示与
-//!    调度参数是运营在报警中心维护的数据，登记只补不改；但**名称、分类、恢复方式、
-//!    防抖三项由检查中心拥有**（见 [`sync_policy_contract`]），因为它们决定报警
-//!    叫什么、发到哪、以及能否成立——检查项改名、换组后必须同步。
+//!    调度参数是运营在报警中心维护的数据，登记只补不改；但**名称、分类、收尾方式
+//!    （`auto_recover`/`allow_manual_close`/`hold_ms`）、防抖三项由检查中心拥有**
+//!    （见 [`sync_policy_contract`]），因为它们决定报警叫什么、发到哪、谁能收尾、
+//!    以及能否成立——检查项改名、换组后必须同步。
 //!    策略的级别与队列都留空，改由级别规则把每个级别接到对应队列；通知路由
-//!    统一写 `msg_event_code = dcc.check.breach`，消息中心不必逐项建消息；
+//!    也留空，用本策略事件码对应的消息；
 //! 2. **异常成立上报**（[`DccAlarmUtils::send`]）：只在异常**首次出现或状态
 //!    改变**时上报一次。持续异常不重复上报——策略的 `auto_recover = false`，
 //!    报警中心的窗口到期不会替它销警，报告自然一直挂着；
 //! 3. **结束上报**（[`DccAlarmUtils::close`]）：数据恢复 → `Recovered`；检查项
 //!    停用/删除、数据源停用 → `Stopped`。**这是唯一能让 dcc 报警结束的路径**，
 //!    没有「窗口到期」这条兜底——窗口只能说明没人再报了，不能说明数据正常。
+//!    策略的 `allow_manual_close = false` 同时关掉报警中心的「处理完成 / 忽略」，
+//!    杜绝两个系统同时认定「报警还活着」。人工终止只能到 DCC 停用检查项/数据源。
 //!
 //! 这条约束的代价是**宁可多挂一条报警**：扫描停了、进程挂了、网络断了，报警都
-//! 会一直挂在那里等人处理。这是有意的取舍——假恢复比迟恢复更难被发现。
+//! 会一直挂着，直到链路恢复后由本服务收尾。这是有意的取舍——假恢复比迟恢复更难被发现。
 
 use crate::config::{DccAlarmConfig, get_app_config};
 use crate::dic::{CheckSeverity, CheckStatus};
@@ -759,9 +762,10 @@ async fn query_message_queue(
 /// **只补不改**：模板、窗口、提醒间隔、启用状态、级别规则都是运营在报警中心
 /// 维护的数据，服务重启不应该把它们覆盖回默认值。
 ///
-/// **例外是四个字段，它们由检查中心拥有**，见 [`sync_policy_contract`]：名称、
-/// 消息指向、恢复方式（`auto_recover`/`hold_ms`）。这四项决定了报警叫什么、
-/// 发到哪条消息、以及能不能被窗口悄悄销掉，必须跟着检查中心的语义走。
+/// **例外是五个字段，它们由检查中心拥有**，见 [`sync_policy_contract`]：名称、
+/// 分类、消息指向、收尾方式（`auto_recover`/`allow_manual_close`/`hold_ms`）。
+/// 它们决定报警叫什么、发到哪条消息、谁能收尾、以及能不能被窗口悄悄销掉，
+/// 必须跟着检查中心「唯一真源」的语义走。
 ///
 /// 策略的级别与队列都留空，级别由上报方给、队列由 `level_rules` 逐级决定。
 /// 策略与规则必须一次提交——报警中心要求规则恰好覆盖分组下的全部级别，分两步
@@ -810,6 +814,9 @@ async fn register_event_policy_with_rules(
         // 关键：不允许报警中心按窗口到期销警。窗口只能说明「没人再报了」，
         // 不能说明数据正常了；恢复必须由本中心在数据真的正常时显式上报。
         auto_recover: Some(false),
+        // DCC 是这类报警的唯一真源：报警中心不接受「处理完成 / 忽略」，
+        // 人工终止只能到 DCC 侧停用检查项或数据源，由本服务 close(Stopped)。
+        allow_manual_close: Some(false),
         remark: Some(spec.remark.clone()),
         enabled: Some(true),
         _current_user_id: U64(SYS_OPERATOR_USER_ID),
@@ -856,6 +863,9 @@ fn policy_contract_drift(
     if existing.auto_recover {
         drift.push("autoRecover");
     }
+    if existing.allow_manual_close {
+        drift.push("allowManualClose");
+    }
     if existing.hold_ms.is_some() {
         drift.push("holdMs");
     }
@@ -883,6 +893,8 @@ fn policy_contract_drift(
 ///   检查项自己的消息记录；指到共享消息会让消息名退化成事件码；
 /// - `auto_recover`：必须为 false，否则报警中心会在合并窗口/`hold_ms` 到期时
 ///   自己销警，数据没恢复报警也没了；
+/// - `allow_manual_close`：必须为 false。报警中心不接受「处理完成 / 忽略」，
+///   人工终止只能到 DCC 停用检查项/数据源，由本服务 `close(Stopped)`；
 /// - `hold_ms`：必须为空，恢复没有「窗口」这回事；
 /// - `debounce_ms` / `debounce_count` / `debounce_window_ms`：必须全部为「未启用」。
 ///   本中心是**边沿上报**——异常只在状态反转时上报一次，恢复由本中心显式 close。
@@ -908,7 +920,7 @@ async fn sync_policy_contract(
 
     warn!(
         "事件策略 {} 偏离检查中心契约（{}），纠正为 name={}、msgEventCode=空、\
-         autoRecover=false、holdMs=空、防抖三项=未启用",
+         autoRecover=false、allowManualClose=false、holdMs=空、防抖三项=未启用",
         spec.event_code,
         drift.join(","),
         spec.name
@@ -930,6 +942,9 @@ async fn sync_policy_contract(
     }
     if existing.auto_recover {
         modify.auto_recover = Some(false);
+    }
+    if existing.allow_manual_close {
+        modify.allow_manual_close = Some(false);
     }
     if existing.hold_ms.is_some() {
         modify.hold_ms = Some(None);
@@ -1039,6 +1054,14 @@ mod tests {
     fn compliant_policy_has_no_drift() {
         let drift = policy_contract_drift(&compliant(), &spec());
         assert!(drift.is_empty(), "默认策略应当无漂移: {drift:?}");
+    }
+
+    #[test]
+    fn manual_close_enabled_is_detected_as_drift() {
+        let mut vo = compliant();
+        vo.allow_manual_close = true;
+        let drift = policy_contract_drift(&vo, &spec());
+        assert_eq!(drift, vec!["allowManualClose"]);
     }
 
     #[test]
