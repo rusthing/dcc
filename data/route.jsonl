@@ -21,6 +21,7 @@
 {"m":"GET","p":"/dcc/datasource/search/{id}","a":"authz","g":"009001001"}
 {"m":"POST","p":"/dcc/datasource/sync","a":"authz","g":"009001001"}
 {"m":"POST","p":"/dcc/datasource/test-connection","a":"authz","g":"009001001"}
+{"m":"POST","p":"/dcc/datasource/test-draft","a":"authz","g":"009001001"}
 {"m":"POST","p":"/dcc/datasource/upsert","a":"authz","g":"009001001"}
 {"m":"DELETE","p":"/dcc/datasource/{id}","a":"authz","g":"009001001"}
 {"m":"GET","p":"/dcc/datasource/{id}","a":"authz","g":"009001001"}
@@ -116,3 +117,4 @@
 {"m":"GET","p":"/dcc/check-state/search/page-ex","a":"authz","g":"009002002"}
 {"m":"GET","p":"/dcc/check-state/search/{id}","a":"authz","g":"009002002"}
 {"m":"GET","p":"/dcc/check-state/{id}","a":"authz","g":"009002002"}
+{"m":"GET","p":"/dcc/openapi.json","a":"authn"}
