@@ -7,7 +7,7 @@
  * 四个动作：试跑（不落库）、立即执行、静默、编辑。
  */
 
-import { Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { BellOff, BellRing, Copy, MoreHorizontal, Pencil, PlayCircle, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { Alert, App, Button, Card, DatePicker, Descriptions, Empty, Form, Input, Modal, Select, Space, Switch, Dropdown, Tag, Tooltip, Tree, TreeSelect, Typography, useAuditConfirm } from '@/components/ui/compat';
 import type { LegacyTreeNode as DataNode, TreeSelectProps } from '@/components/ui/compat';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -543,18 +543,19 @@ export default function CheckItemPage() {
 
   const moreMenu = (record: DccCheckItemVo) => ({
     items: [
-      { key: 'test', label: '试跑（不落库）' },
+      { key: 'test', label: '试跑（不落库）', icon: <PlayCircle size={14} /> },
       {
         key: 'silence',
         label: record.silenceUntilMs && Number(record.silenceUntilMs) > Date.now() ? '调整静默' : '静默',
+        icon: <BellOff size={14} />,
       },
       ...(record.silenceUntilMs && Number(record.silenceUntilMs) > Date.now()
-        ? [{ key: 'cancel-silence', label: '取消静默' }]
+        ? [{ key: 'cancel-silence', label: '取消静默', icon: <BellRing size={14} /> }]
         : []),
-      { key: 'edit', label: '编辑', disabled: !scanConfig },
-      { key: 'copy', label: '复制新建', disabled: !scanConfig },
+      { key: 'edit', label: '编辑', icon: <Pencil size={14} />, disabled: !scanConfig },
+      { key: 'copy', label: '复制新建', icon: <Copy size={14} />, disabled: !scanConfig },
       { type: 'divider' as const },
-      { key: 'delete', label: '删除', danger: true },
+      { key: 'delete', label: '删除', icon: <Trash2 size={14} />, danger: true },
     ],
     onClick: ({ key }: { key: string }) => {
       if (key === 'test') void openTest(record);
@@ -784,7 +785,12 @@ export default function CheckItemPage() {
                     </Button>
                   </Tooltip>
                   <Dropdown menu={moreMenu(record)} trigger={['click']}>
-                    <Button size="small">更多</Button>
+                    <Button
+                      size="small"
+                      icon={<MoreHorizontal size={15} />}
+                      aria-label="更多操作"
+                      title="更多操作"
+                    />
                   </Dropdown>
                 </Space>
               ),

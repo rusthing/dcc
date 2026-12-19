@@ -5,7 +5,7 @@
  * 主机/端口/库名，试连是验证「改完还能不能连上」的入口。启停直接在状态列切换。
  */
 
-import { Plus } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { Alert, App, Button, Card, Input, Space, Switch, Tag, Typography, useAuditConfirm } from '@/components/ui/compat';
 import { useState } from 'react';
 import { datasourceApi } from '../../api/datasource';
@@ -202,13 +202,13 @@ export default function DatasourcePage() {
             render: (_, record) => (
               <Space size={4}>
                 <Button size="small" loading={testingId === record.id} onClick={() => void testConnection(record)}>试连</Button>
-                <Button size="small" onClick={() => openEdit(record)}>编辑</Button>
-                <Button size="small" danger onClick={() => void auditConfirm({
+                <Button size="small" icon={<Pencil size={13} />} onClick={() => openEdit(record)} aria-label="编辑" title="编辑" />
+                <Button size="small" danger icon={<Trash2 size={13} />} onClick={() => void auditConfirm({
                   title: `删除数据源 ${record.name}？`,
                   content: '引用它的检查项会执行失败。请输入审核口令确认删除。',
                   okText: '删除',
                   onOk: () => remove(record),
-                }).catch((error) => message.error(error instanceof Error ? error.message : String(error)))}>删除</Button>
+                }).catch((error) => message.error(error instanceof Error ? error.message : String(error)))} aria-label="删除" title="删除" />
               </Space>
             ),
           },
