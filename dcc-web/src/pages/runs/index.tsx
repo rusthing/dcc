@@ -9,16 +9,16 @@ import { useEffect, useState } from 'react';
 import { checkItemApi } from '../../api/check-item';
 import { checkRunApi } from '../../api/check-run';
 import type { DccCheckItemVo, DccCheckRunVo } from '../../api/types';
-import { JsonView } from '../../components/JsonView';
+import { JsonView } from '@/components/ui/JsonView';
 import { StatusTag } from '../../components/StatusTag';
 import { STATUS_OPTIONS, formatDurationMs, formatMs } from '../../dic';
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from '../../components/SpecTable';
 import type { ColumnFilterValues } from '../../components/crud/column-filter';
-import { usePaged } from '../../hooks/usePaged';
+import { usePagedQuery } from '@/lib/usePagedQuery';
 
 export default function RunPage() {
   const [sort, setSort] = useState<SpecSort | null>(null);
-  const page = usePaged<DccCheckRunVo>(checkRunApi.page, {}, 20);
+  const page = usePagedQuery<DccCheckRunVo>(checkRunApi.page, {}, 20, 'dcc-runs-page');
   const [items, setItems] = useState<DccCheckItemVo[]>([]);
   /** 表头列筛选：检查项、结果两列各自可筛，参数随分页请求下发 */
   const [columnFilters, setColumnFilters] = useState<ColumnFilterValues>({});

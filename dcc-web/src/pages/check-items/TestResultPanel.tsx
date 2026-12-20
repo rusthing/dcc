@@ -9,7 +9,7 @@ import type { ColumnsType } from '@/components/table-types';
 import dayjs from "@/lib/dayjs";
 import type { ReactNode } from 'react';
 import type { DccCheckTestVo, ExpectKind } from '../../api/types';
-import { JsonView } from '../../components/JsonView';
+import { JsonView } from '@/components/ui/JsonView';
 import { StatusTag } from '../../components/StatusTag';
 import { EXPECT_KIND_LABEL, TIME_FORMAT_LABEL, formatDurationMs } from '../../dic';
 import { describeRule, type RuleFormValues } from './rule';

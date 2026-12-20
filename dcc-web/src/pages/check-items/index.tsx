@@ -26,7 +26,7 @@ import type {
   DccDatasourceVo,
   DccScanConfigVo,
 } from '../../api/types';
-import { JsonView } from '../../components/JsonView';
+import { JsonView } from '@/components/ui/JsonView';
 import { StatusTag } from '../../components/StatusTag';
 import {
   SEVERITY_COLOR,
@@ -36,7 +36,7 @@ import {
 } from '../../dic';
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from '../../components/SpecTable';
 import type { ColumnFilterValues } from '../../components/crud/column-filter';
-import { usePaged } from '../../hooks/usePaged';
+import { usePagedQuery } from '@/lib/usePagedQuery';
 import { CheckItemFormModal, toCheckItemInput, type CheckItemFormValues } from './CheckItemForm';
 
 const UNGROUPED = '__ungrouped';
@@ -155,7 +155,7 @@ export default function CheckItemPage() {
       }),
     [groupScope, selectedDatasource, columnParams, keyword, sort],
   );
-  const page = usePaged<DccCheckItemVo>(fetchPage, {}, 10);
+  const page = usePagedQuery<DccCheckItemVo>(fetchPage, {}, 10, 'dcc-check-items-page');
   const [states, setStates] = useState<Record<string, DccCheckStateVo>>({});
   const [datasources, setDatasources] = useState<DccDatasourceVo[]>([]);
   const [scanConfig, setScanConfig] = useState<DccScanConfigVo | null>(null);

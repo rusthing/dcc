@@ -13,7 +13,7 @@ import type { DatasourceKind, DccDatasourceVo } from '../../api/types';
 import { DATASOURCE_KIND_LABEL, DATASOURCE_KIND_OPTIONS } from '../../dic';
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from '../../components/SpecTable';
 import type { ColumnFilterValues } from '../../components/crud/column-filter';
-import { usePaged } from '../../hooks/usePaged';
+import { usePagedQuery } from '@/lib/usePagedQuery';
 import {
   DatasourceFormModal,
   toDatasourceInput,
@@ -36,7 +36,7 @@ export default function DatasourcePage() {
   const [keyword, setKeyword] = useState('');
   /** 表头列筛选：与搜索框的关键字并存，参数一起随分页请求下发 */
   const [columnFilters, setColumnFilters] = useState<ColumnFilterValues>({});
-  const page = usePaged<DccDatasourceVo>(datasourceApi.page, {}, 10);
+  const page = usePagedQuery<DccDatasourceVo>(datasourceApi.page, {}, 10, 'dcc-datasources-page');
   const [editing, setEditing] = useState<DccDatasourceVo | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
