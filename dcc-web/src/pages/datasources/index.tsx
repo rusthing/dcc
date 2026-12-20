@@ -10,8 +10,9 @@ import { Alert, App, Button, Card, Input, Space, Switch, Tag, Typography, useAud
 import { useState } from 'react';
 import { datasourceApi } from '../../api/datasource';
 import type { DatasourceKind, DccDatasourceVo } from '../../api/types';
-import { DATASOURCE_KIND_LABEL } from '../../dic';
-import { SpecTable, type SpecSort } from '../../components/SpecTable';
+import { DATASOURCE_KIND_LABEL, DATASOURCE_KIND_OPTIONS } from '../../dic';
+import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from '../../components/SpecTable';
+import type { ColumnFilterValues } from '../../components/crud/column-filter';
 import { usePaged } from '../../hooks/usePaged';
 import {
   DatasourceFormModal,
@@ -33,6 +34,8 @@ export default function DatasourcePage() {
   const { message } = App.useApp();
   const auditConfirm = useAuditConfirm();
   const [keyword, setKeyword] = useState('');
+  /** 表头列筛选：与搜索框的关键字并存，参数一起随分页请求下发 */
+  const [columnFilters, setColumnFilters] = useState<ColumnFilterValues>({});
   const page = usePaged<DccDatasourceVo>(datasourceApi.page, {}, 10);
   const [editing, setEditing] = useState<DccDatasourceVo | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -43,9 +46,92 @@ export default function DatasourcePage() {
   /** 列头三态排序（服务端 `_orderBy`） */
   const [sort, setSort] = useState<SpecSort | null>(null);
 
+  /**
+   * 列声明要提到排序 / 筛选之前：这两个回调都要用它拼列筛选参数与可筛字段表。
+   * 回调写成普通函数而不是 useCallback —— 依赖数组在渲染时求值会踩到 columns 的 TDZ。
+   */
+  const columns: SpecColumn<DccDatasourceVo>[] = [
+    { title: '名称', dataIndex: 'name', filter: { required: true, placeholder: '包含匹配' } },
+    {
+      title: '类型',
+      dataIndex: 'kind',
+      width: 110,
+      filter: {
+        type: 'number',
+        required: true,
+        field: 'kind',
+        options: DATASOURCE_KIND_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
+      },
+      render: (kind: DatasourceKind) => <Tag>{DATASOURCE_KIND_LABEL[kind]}</Tag>,
+    },
+    {
+      title: '地址',
+      width: 220,
+      render: (_, record) => {
+        const address = addressOf(record);
+        return (
+          <Typography.Text className="dcc-mono" ellipsis={{ tooltip: address }} style={{ fontSize: 12 }}>
+            {address}
+          </Typography.Text>
+        );
+      },
+    },
+    { title: '连接池', dataIndex: 'maxConns', width: 90, filter: { type: 'number', required: false, field: 'max_conns' } },
+    {
+      title: '状态',
+      dataIndex: 'enabled',
+      width: 100,
+      filter: true,
+      render: (enabled: boolean, record) => (
+        <Switch
+          checked={enabled}
+          loading={toggleId === record.id}
+          onChange={(next) => void toggleEnabled(record, next)}
+        />
+      ),
+    },
+    {
+      title: '备注',
+      dataIndex: 'remark',
+      filter: { required: false, placeholder: '包含匹配' },
+      render: (value?: string | null) => value || '—',
+    },
+    {
+      title: '操作',
+      width: 220,
+      fixed: 'right',
+      render: (_, record) => (
+        <Space size={4}>
+          <Button size="small" loading={testingId === record.id} onClick={() => void testConnection(record)}>试连</Button>
+          <Button size="small" icon={<Pencil size={13} />} onClick={() => openEdit(record)} aria-label="编辑" title="编辑" />
+          <Button size="small" danger icon={<Trash2 size={13} />} onClick={() => void auditConfirm({
+            title: `删除数据源 ${record.name}？`,
+            content: '引用它的检查项会执行失败。请输入审核口令确认删除。',
+            okText: '删除',
+            onOk: () => remove(record),
+          }).catch((error) => message.error(error instanceof Error ? error.message : String(error)))} aria-label="删除" title="删除" />
+        </Space>
+      ),
+    },
+  ];
+
   const changeSort = (next: SpecSort | null) => {
     setSort(next);
-    page.search({ ...page.filters, _orderBy: next ? `${next.field}:${next.dir}` : undefined });
+    page.search({
+      _keyword: keyword.trim() || undefined,
+      ...specColumnFilterParams(columns, columnFilters),
+      _orderBy: next ? `${next.field}:${next.dir}` : undefined,
+    });
+  };
+
+  /** 列筛选变化：只重发分页请求，不动搜索框 */
+  const changeColumnFilters = (next: ColumnFilterValues) => {
+    setColumnFilters(next);
+    page.search({
+      _keyword: keyword.trim() || undefined,
+      ...specColumnFilterParams(columns, next),
+      _orderBy: sort ? `${sort.field}:${sort.dir}` : undefined,
+    });
   };
 
   const openCreate = () => {
@@ -141,7 +227,13 @@ export default function DatasourcePage() {
             style={{ width: 240 }}
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
-            onSearch={(value) => page.search({ _keyword: value.trim() || undefined })}
+            onSearch={(value) =>
+              page.search({
+                _keyword: value.trim() || undefined,
+                ...specColumnFilterParams(columns, columnFilters),
+                _orderBy: sort ? `${sort.field}:${sort.dir}` : undefined,
+              })
+            }
           />
         </Space>
         <Button type="primary" icon={<Plus />} onClick={openCreate}>新增数据源</Button>
@@ -166,53 +258,9 @@ export default function DatasourcePage() {
             page.setPageSize(pageSize);
           },
         }}
-        columns={[
-          { title: '名称', dataIndex: 'name' },
-          { title: '类型', dataIndex: 'kind', width: 110, render: (kind: DatasourceKind) => <Tag>{DATASOURCE_KIND_LABEL[kind]}</Tag> },
-          {
-            title: '地址',
-            width: 220,
-            render: (_, record) => {
-              const address = addressOf(record);
-              return (
-                <Typography.Text className="dcc-mono" ellipsis={{ tooltip: address }} style={{ fontSize: 12 }}>
-                  {address}
-                </Typography.Text>
-              );
-            },
-          },
-          { title: '连接池', dataIndex: 'maxConns', width: 90 },
-          {
-            title: '状态',
-            dataIndex: 'enabled',
-            width: 100,
-            render: (enabled: boolean, record) => (
-              <Switch
-                checked={enabled}
-                loading={toggleId === record.id}
-                onChange={(next) => void toggleEnabled(record, next)}
-              />
-            ),
-          },
-          { title: '备注', dataIndex: 'remark', render: (value?: string | null) => value || '—' },
-          {
-            title: '操作',
-            width: 220,
-            fixed: 'right',
-            render: (_, record) => (
-              <Space size={4}>
-                <Button size="small" loading={testingId === record.id} onClick={() => void testConnection(record)}>试连</Button>
-                <Button size="small" icon={<Pencil size={13} />} onClick={() => openEdit(record)} aria-label="编辑" title="编辑" />
-                <Button size="small" danger icon={<Trash2 size={13} />} onClick={() => void auditConfirm({
-                  title: `删除数据源 ${record.name}？`,
-                  content: '引用它的检查项会执行失败。请输入审核口令确认删除。',
-                  okText: '删除',
-                  onOk: () => remove(record),
-                }).catch((error) => message.error(error instanceof Error ? error.message : String(error)))} aria-label="删除" title="删除" />
-              </Space>
-            ),
-          },
-        ]}
+        columns={columns}
+        columnFilters={columnFilters}
+        onColumnFiltersChange={changeColumnFilters}
         locale={{ emptyText: '还没有数据源；先加一个只读账号的连接' }}
       />
 

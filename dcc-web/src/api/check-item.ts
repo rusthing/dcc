@@ -15,7 +15,7 @@ import type {
 const BASE = '/dcc/check-item';
 
 export const checkItemApi = {
-  page: (params?: QueryParams): Promise<PageRx<DccCheckItemVo>> => apiGetPage(`${BASE}/page`, params),
+  page: (params?: QueryParams): Promise<PageRx<DccCheckItemVo>> => apiGetPage(`${BASE}/search/page`, params),
   list: (params?: QueryParams): Promise<DccCheckItemVo[]> => apiGetList(`${BASE}/list`, params),
   add: (input: DccCheckItemInput): Promise<DccCheckItemVo> => apiPost(BASE, input),
   modify: (input: DccCheckItemModifyInput): Promise<DccCheckItemVo> => apiPut(BASE, input),

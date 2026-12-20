@@ -137,6 +137,9 @@ export default function CheckItemPage() {
     [selectedGroup, selectedDatasource, keyword],
   );
   const [sort, setSort] = useState<SpecSort | null>(null);
+  // 不挂表头列筛选：本页分页走 `pageByGroup`（按分类树 + 数据源 + 关键字聚合的自定义端点），
+  // 它不解析 Bean Searcher 的 `字段-op` / `字段-0…`，挂上漏斗只会「显示条件、筛不动」。
+  // 分类 / 数据源 / 关键字这三个维度在筛选行已经生效；要补列筛选需先把该端点切到 search/page。
   const page = usePaged<DccCheckItemVo>(fetchPage, {}, 10);
   const [states, setStates] = useState<Record<string, DccCheckStateVo>>({});
   const [datasources, setDatasources] = useState<DccDatasourceVo[]>([]);

@@ -12,7 +12,7 @@ import type {
 const BASE = '/dcc/datasource';
 
 export const datasourceApi = {
-  page: (params?: QueryParams): Promise<PageRx<DccDatasourceVo>> => apiGetPage(`${BASE}/page`, params),
+  page: (params?: QueryParams): Promise<PageRx<DccDatasourceVo>> => apiGetPage(`${BASE}/search/page`, params),
   add: (input: DccDatasourceInput): Promise<DccDatasourceVo> => apiPost(BASE, input),
   modify: (input: DccDatasourceModifyInput): Promise<DccDatasourceVo> => apiPut(BASE, input),
   remove: (id: Id): Promise<DccDatasourceVo> => apiDelete(`${BASE}/${id}`),
