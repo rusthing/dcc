@@ -423,12 +423,11 @@ export function CheckItemFormModal({
     </div>
   );
 
-  const datasourceOptions = datasources.map((datasource) => ({
-    value: datasource.id,
-    label: datasource.enabled ? datasource.name : `${datasource.name}（已停用）`,
-    // 编辑中的检查项即使引用了已停用数据源也要能正常显示；新选只能选启用项
-    disabled: !datasource.enabled && datasource.id !== editing?.datasourceId,
-  }));
+  // 已停用的数据源只在“这个检查项当前就引用它”时保留，方便编辑时显示原值；
+  // 其余一律不出现在候选里（停用数据只在维护界面可见）。
+  const datasourceOptions = datasources
+    .filter((datasource) => datasource.enabled || datasource.id === editing?.datasourceId)
+    .map((datasource) => ({ value: datasource.id, label: datasource.name }));
 
   // 不用 afterOpenChange：弹窗动画被节流时它会迟迟不触发，表单就带着空值显示。
   useEffect(() => {

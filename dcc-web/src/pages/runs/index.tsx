@@ -15,6 +15,7 @@ import { STATUS_OPTIONS, formatDurationMs, formatMs } from '../../dic';
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from '../../components/SpecTable';
 import type { ColumnFilterValues } from '../../components/crud/column-filter';
 import { usePagedQuery } from '@/lib/usePagedQuery';
+import { activeRecords } from "@/lib/active";
 
 export default function RunPage() {
   const [sort, setSort] = useState<SpecSort | null>(null);
@@ -43,7 +44,7 @@ export default function RunPage() {
         type: 'id',
         required: true,
         field: 'item_id',
-        options: items.map((item) => ({ value: item.id, label: `${item.name}（${item.code}）` })),
+        options: activeRecords(items).map((item) => ({ value: item.id, label: `${item.name}（${item.code}）` })),
       },
       render: (id: string) => itemName(id),
     },
