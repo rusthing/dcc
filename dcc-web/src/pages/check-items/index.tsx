@@ -34,7 +34,8 @@ import {
   formatDurationMs,
   formatMs,
 } from '../../dic';
-import { SpecTable, type SpecSort } from '../../components/SpecTable';
+import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from '../../components/SpecTable';
+import type { ColumnFilterValues } from '../../components/crud/column-filter';
 import { usePaged } from '../../hooks/usePaged';
 import { CheckItemFormModal, toCheckItemInput, type CheckItemFormValues } from './CheckItemForm';
 
@@ -124,22 +125,36 @@ export default function CheckItemPage() {
   const [editingGroup, setEditingGroup] = useState<FlatGroup | null>(null);
   const [groupParentCode, setGroupParentCode] = useState<string | null>(null);
   const [groupSubmitting, setGroupSubmitting] = useState(false);
+  const [columnFilters, setColumnFilters] = useState<ColumnFilterValues>({});
+  /** 选中分类的整棵子树折叠成 `group_id` 的 Bean Searcher 条件；未分组是 `nl`。 */
+  const groupScope = useMemo<QueryParams>(() => {
+    if (!selectedGroup) return {};
+    if (selectedGroup === UNGROUPED) return { 'group_id-op': 'nl' };
+    const ids = flattenGroups(groupTree)
+      .filter((group) => group.treeCode.startsWith(selectedGroup))
+      .map((group) => String(group.id));
+    if (!ids.length) return { group_id: '__no_group__' };
+    return { 'group_id-op': 'il', ...Object.fromEntries(ids.map((id, index) => [`group_id-${index}`, id])) };
+  }, [selectedGroup, groupTree]);
+  // 列筛选先折算成检索参数再进 fetchPage：`columns` 在页面后段才定义，
+  // 直接进依赖数组会在定义前取值。
+  const [columnParams, setColumnParams] = useState<QueryParams>({});
   const [selectedDatasource, setSelectedDatasource] = useState<string | undefined>();
+  const [sort, setSort] = useState<SpecSort | null>(null);
   const fetchPage = useCallback(
     (params: QueryParams) =>
-      checkItemApi.pageByGroup({
-        treeCode: selectedGroup ?? undefined,
-        datasourceId: selectedDatasource,
-        keyword: keyword || undefined,
-        pageNum: Number(params._page ?? 1),
-        pageSize: Number(params._size ?? 10),
+      checkItemApi.page({
+        ...groupScope,
+        datasource_id: selectedDatasource,
+        ...columnParams,
+        _keyword: keyword || undefined,
+        _page: Number(params._page ?? 1),
+        _size: Number(params._size ?? 10),
+        _orderBy: sort ? `${sort.field}:${sort.dir}` : undefined,
+        ...params,
       }),
-    [selectedGroup, selectedDatasource, keyword],
+    [groupScope, selectedDatasource, columnParams, keyword, sort],
   );
-  const [sort, setSort] = useState<SpecSort | null>(null);
-  // 不挂表头列筛选：本页分页走 `pageByGroup`（按分类树 + 数据源 + 关键字聚合的自定义端点），
-  // 它不解析 Bean Searcher 的 `字段-op` / `字段-0…`，挂上漏斗只会「显示条件、筛不动」。
-  // 分类 / 数据源 / 关键字这三个维度在筛选行已经生效；要补列筛选需先把该端点切到 search/page。
   const page = usePaged<DccCheckItemVo>(fetchPage, {}, 10);
   const [states, setStates] = useState<Record<string, DccCheckStateVo>>({});
   const [datasources, setDatasources] = useState<DccDatasourceVo[]>([]);
@@ -235,11 +250,11 @@ export default function CheckItemPage() {
     void loadScanConfig();
   }, [loadStates, loadGroups, loadDatasources, loadScanConfig]);
 
-  // 选中分类、切换数据源或提交关键字后回到第一页；fetchPage 闭包已拿到最新条件
+  // 选中分类或提交关键字后回到第一页；fetchPage 闭包已拿到最新条件
   useEffect(() => {
     page.search({});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedGroup, selectedDatasource, keyword]);
+  }, [selectedGroup, groupScope, selectedDatasource, keyword]);
 
   const groupPaths = useMemo(() => pathMap(groupTree), [groupTree]);
   const datasourceNames = useMemo(
@@ -570,6 +585,110 @@ export default function CheckItemPage() {
     },
   });
 
+  /** 列筛选一律走服务端检索参数：字段名用实体列 snake_case，聚合出来的状态列不声明 `filter`。 */
+  const columns: SpecColumn<DccCheckItemVo>[] = [
+    {
+      title: '名称 / 编码',
+      width: 170,
+      filter: { field: 'name', type: 'code', required: true },
+      render: (_, record) => (
+        <Space direction="vertical" size={0} style={{ maxWidth: 155 }}>
+          <Typography.Text strong ellipsis={{ tooltip: record.name }}>{record.name}</Typography.Text>
+          <Typography.Text type="secondary" className="dcc-mono" copyable={{ text: record.code }} style={{ fontSize: 12 }}>
+            {record.code}
+          </Typography.Text>
+          <Tooltip title="报警事件码：报警中心按它逐项配置防抖与恢复粘性窗口">
+            <Typography.Text
+              type="secondary"
+              className="dcc-mono"
+              copyable={{ text: record.eventCode }}
+              ellipsis={{ tooltip: record.eventCode }}
+              style={{ fontSize: 11, maxWidth: 150 }}
+            >
+              {record.eventCode}
+            </Typography.Text>
+          </Tooltip>
+        </Space>
+      ),
+    },
+    {
+      title: '分类路径',
+      width: 110,
+      filter: {
+        field: 'group_id', type: 'id', emptyOp: 'null',
+        loadOptions: async () => flattenGroups(groupTree).map((group) => ({ value: String(group.id), label: group.name })),
+      },
+      render: (_, record) => <Typography.Text ellipsis={{ tooltip: groupPathOf(record) }}>{groupPathOf(record)}</Typography.Text>,
+    },
+    {
+      title: '当前状态',
+      width: 138,
+      render: (_, record) => {
+        const state = stateOf(record.id);
+        const silenceUntil = Number(record.silenceUntilMs ?? 0);
+        const silenceLeft = silenceUntil > Date.now() ? silenceUntil - Date.now() : 0;
+        const silenceTag = silenceLeft > 0 ? (
+          <Tag color="gold">静默剩余 {formatDurationMs(silenceLeft)}</Tag>
+        ) : null;
+        if (!record.enabled) {
+          return <Space size={4} wrap><Tag>已停用</Tag>{silenceTag}</Space>;
+        }
+        if (!state) {
+          return <Space size={4} wrap><Tag color="default">未执行</Tag>{silenceTag}</Space>;
+        }
+        return (
+          <Space direction="vertical" size={2} style={{ maxWidth: 125 }}>
+            <Space size={6} wrap>
+              <StatusTag status={state.status} />
+              <Tag color={SEVERITY_COLOR[record.severity]} bordered={false}>{SEVERITY_LABEL[record.severity]}</Tag>
+              {silenceTag}
+            </Space>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis={{ tooltip: `${datasourceNames.get(record.datasourceId) ?? '数据源已删除'} · ${formatDurationMs(record.intervalMs)} · 下次 ${formatMs(state.nextCheckMs)}` }}>
+              {datasourceNames.get(record.datasourceId) ?? '数据源已删除'} · {formatDurationMs(record.intervalMs)} · 连续 {state.breachCount} 次
+            </Typography.Text>
+          </Space>
+        );
+      },
+    },
+    {
+      title: '启用',
+      dataIndex: 'enabled',
+      width: 60,
+      filter: { field: 'enabled', type: 'boolean', required: true },
+      onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
+      render: (enabled: boolean, record) => (
+        <Switch checked={enabled} loading={busyId === record.id} onChange={(next) => void toggleEnabled(record, next)} />
+      ),
+    },
+    {
+      title: '操作',
+      width: 112,
+      fixed: 'right',
+      render: (_, record) => (
+        <Space size={4}>
+          <Tooltip title={record.enabled ? undefined : '检查项已停用；启用后才能执行'}>
+            <Button
+              size="small"
+              disabled={!record.enabled}
+              loading={busyId === record.id}
+              onClick={() => void runNow(record)}
+            >
+              执行
+            </Button>
+          </Tooltip>
+          <Dropdown menu={moreMenu(record)} trigger={['click']}>
+            <Button
+              size="small"
+              icon={<MoreHorizontal size={15} />}
+              aria-label="更多操作"
+              title="更多操作"
+            />
+          </Dropdown>
+        </Space>
+      ),
+    },
+  ];
+
   return (
     <div className="dcc-split">
       <Card
@@ -703,102 +822,13 @@ export default function CheckItemPage() {
               page.setPageSize(pageSize);
             },
           }}
-          columns={[
-            {
-              title: '名称 / 编码',
-              width: 170,
-              render: (_, record) => (
-                <Space direction="vertical" size={0} style={{ maxWidth: 155 }}>
-                  <Typography.Text strong ellipsis={{ tooltip: record.name }}>{record.name}</Typography.Text>
-                  <Typography.Text type="secondary" className="dcc-mono" copyable={{ text: record.code }} style={{ fontSize: 12 }}>
-                    {record.code}
-                  </Typography.Text>
-                  <Tooltip title="报警事件码：报警中心按它逐项配置防抖与恢复粘性窗口">
-                    <Typography.Text
-                      type="secondary"
-                      className="dcc-mono"
-                      copyable={{ text: record.eventCode }}
-                      ellipsis={{ tooltip: record.eventCode }}
-                      style={{ fontSize: 11, maxWidth: 150 }}
-                    >
-                      {record.eventCode}
-                    </Typography.Text>
-                  </Tooltip>
-                </Space>
-              ),
-            },
-            {
-              title: '分类路径',
-              width: 110,
-              render: (_, record) => <Typography.Text ellipsis={{ tooltip: groupPathOf(record) }}>{groupPathOf(record)}</Typography.Text>,
-            },
-            {
-              title: '当前状态',
-              width: 138,
-              render: (_, record) => {
-                const state = stateOf(record.id);
-                const silenceUntil = Number(record.silenceUntilMs ?? 0);
-                const silenceLeft = silenceUntil > Date.now() ? silenceUntil - Date.now() : 0;
-                const silenceTag = silenceLeft > 0 ? (
-                  <Tag color="gold">静默剩余 {formatDurationMs(silenceLeft)}</Tag>
-                ) : null;
-                if (!record.enabled) {
-                  return <Space size={4} wrap><Tag>已停用</Tag>{silenceTag}</Space>;
-                }
-                if (!state) {
-                  return <Space size={4} wrap><Tag color="default">未执行</Tag>{silenceTag}</Space>;
-                }
-                return (
-                  <Space direction="vertical" size={2} style={{ maxWidth: 125 }}>
-                    <Space size={6} wrap>
-                      <StatusTag status={state.status} />
-                      <Tag color={SEVERITY_COLOR[record.severity]} bordered={false}>{SEVERITY_LABEL[record.severity]}</Tag>
-                      {silenceTag}
-                    </Space>
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis={{ tooltip: `${datasourceNames.get(record.datasourceId) ?? '数据源已删除'} · ${formatDurationMs(record.intervalMs)} · 下次 ${formatMs(state.nextCheckMs)}` }}>
-                      {datasourceNames.get(record.datasourceId) ?? '数据源已删除'} · {formatDurationMs(record.intervalMs)} · 连续 {state.breachCount} 次
-                    </Typography.Text>
-                  </Space>
-                );
-              },
-            },
-            {
-              title: '启用',
-              dataIndex: 'enabled',
-              width: 60,
-              onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
-              render: (enabled: boolean, record) => (
-                <Switch checked={enabled} loading={busyId === record.id} onChange={(next) => void toggleEnabled(record, next)} />
-              ),
-            },
-            {
-              title: '操作',
-              width: 112,
-              fixed: 'right',
-              render: (_, record) => (
-                <Space size={4}>
-                  <Tooltip title={record.enabled ? undefined : '检查项已停用；启用后才能执行'}>
-                    <Button
-                      size="small"
-                      disabled={!record.enabled}
-                      loading={busyId === record.id}
-                      onClick={() => void runNow(record)}
-                    >
-                      执行
-                    </Button>
-                  </Tooltip>
-                  <Dropdown menu={moreMenu(record)} trigger={['click']}>
-                    <Button
-                      size="small"
-                      icon={<MoreHorizontal size={15} />}
-                      aria-label="更多操作"
-                      title="更多操作"
-                    />
-                  </Dropdown>
-                </Space>
-              ),
-            },
-          ]}
+          columns={columns}
+          columnFilters={columnFilters}
+          onColumnFiltersChange={(next) => {
+            setColumnFilters(next);
+            setColumnParams(specColumnFilterParams(columns, next));
+            page.search({});
+          }}
           locale={{ emptyText: <Empty description={selectedGroup || selectedDatasource || keyword ? '当前筛选条件下没有检查项' : '还没有检查项；先建一条只读 SQL 试试'} /> }}
         />
       </Card>
