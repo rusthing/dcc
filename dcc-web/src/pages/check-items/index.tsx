@@ -10,7 +10,7 @@
 import { BellOff, BellRing, Copy, MoreHorizontal, Pencil, PlayCircle, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { Alert, App, Button, Card, DatePicker, Descriptions, Empty, Form, Input, Modal, Select, Space, Switch, Dropdown, Tag, Tooltip, Tree, TreeSelect, Typography, useAuditConfirm } from '@/components/ui/compat';
 import type { LegacyTreeNode as DataNode, TreeSelectProps } from '@/components/ui/compat';
-import dayjs, { type Dayjs } from 'dayjs';
+import dayjs, { type Dayjs } from "@/lib/dayjs";
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { checkGroupApi } from '../../api/check-group';
 import { checkItemApi } from '../../api/check-item';

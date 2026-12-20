@@ -250,7 +250,7 @@ body:has(#root.dcc-federated),
   top: 16px;
 }
 
-.dcc-group-panel .dcc-card-body {
+.dcc-group-panel .legacy-card-body {
   max-height: calc(100vh - 260px);
   overflow: auto;
   padding-top: 8px;
@@ -343,7 +343,7 @@ body:has(#root.dcc-federated),
     position: static;
   }
 
-  .dcc-group-panel .dcc-card-body {
+  .dcc-group-panel .legacy-card-body {
     max-height: 260px;
   }
 }
@@ -971,14 +971,14 @@ body:has(#root.dcc-federated),
   flex: 1 1 auto;
 }
 
-.dcc-federated .dcc-card > .dcc-card-body {
+.dcc-federated .dcc-card > .legacy-card-body {
   display: flex;
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
 }
 
-.dcc-federated .dcc-card.dcc-group-panel > .dcc-card-body {
+.dcc-federated .dcc-card.dcc-group-panel > .legacy-card-body {
   display: block;
   max-height: calc(100vh - 280px);
   overflow: auto;
@@ -1109,7 +1109,7 @@ thead .dcc-sticky-right {
 }
 
 @media (max-width: 980px) {
-  .dcc-federated .dcc-card.dcc-group-panel > .dcc-card-body {
+  .dcc-federated .dcc-card.dcc-group-panel > .legacy-card-body {
     max-height: 260px;
   }
 }
@@ -1148,8 +1148,8 @@ thead .dcc-sticky-right {
 }
 
 /* 当前 Row/Col 兼容层把 span 写成 CSS 变量；在本表单内恢复栅格跨度。 */
-.dcc-check-item-form .alarm-col {
-  grid-column: span var(--alarm-span, 24);
+.dcc-check-item-form .legacy-col {
+  grid-column: span var(--legacy-span, 24);
 }
 
 .dcc-qe select option {

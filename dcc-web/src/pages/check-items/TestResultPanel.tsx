@@ -6,7 +6,7 @@
  */
 import { Alert, Collapse, Descriptions, Space, Table, Tag, Typography } from '@/components/ui/compat';
 import type { ColumnsType } from '@/components/table-types';
-import dayjs from 'dayjs';
+import dayjs from "@/lib/dayjs";
 import type { ReactNode } from 'react';
 import type { DccCheckTestVo, ExpectKind } from '../../api/types';
 import { JsonView } from '../../components/JsonView';
