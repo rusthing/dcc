@@ -118,3 +118,5 @@
 {"m":"GET","p":"/dcc/check-state/search/{id}","a":"authz","g":"009002002"}
 {"m":"GET","p":"/dcc/check-state/{id}","a":"authz","g":"009002002"}
 {"m":"GET","p":"/dcc/openapi.json","a":"authn"}
+{"m":"GET","p":"/dcc/swagger-ui","a":"authn"}
+{"m":"GET","p":"/dcc/swagger-ui/{*rest}","a":"authn"}
