@@ -94,6 +94,7 @@ export default function Dashboard() {
             {
               title: '错误',
               dataIndex: 'errorMsg',
+              width: 240,
               render: (value?: string | null) =>
                 value ? <Typography.Text type="danger" ellipsis={{ tooltip: value }}>{value}</Typography.Text> : <Tag color="default">无</Tag>,
             },

@@ -622,7 +622,8 @@ export default function CheckItemPage() {
     },
     {
       title: '当前状态',
-      width: 138,
+      key: 'state',
+      fitWidth: true,
       render: (_, record) => {
         const state = stateOf(record.id);
         const silenceUntil = Number(record.silenceUntilMs ?? 0);
