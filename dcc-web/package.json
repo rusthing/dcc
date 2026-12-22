@@ -8,14 +8,14 @@
     "dev": "vite",
     "build": "node scripts/check-dcc-event-code.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --test src/pages/check-items/*.test.mjs && vitest run",
+    "test": "vitest run",
     "typecheck": "node scripts/check-dcc-event-code.mjs && tsc --noEmit",
     "kit:check": "node scripts/frontend-kit.mjs check",
+    "spec:lint": "node scripts/spec-lint.mjs",
     "manifest": "node scripts/export-page-components.mjs dcc"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.59.0",
-    "dayjs": "^1.11.13",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
