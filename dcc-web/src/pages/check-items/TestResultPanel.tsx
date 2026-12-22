@@ -4,8 +4,9 @@
  * 把服务端判定时生成的指标和样本翻译成人话；原始 JSON 只放在高级详情里。
  * 这里只负责展示，不提供状态开关，也不参与试跑配置。
  */
-import { Alert, Collapse, Descriptions, Space, Table, Tag, Typography } from '@/components/ui/compat';
-import type { ColumnsType } from '@/components/table-types';
+import { Alert, Collapse, Descriptions, Space, Tag, Typography } from '@/components/ui/compat';
+import { SpecTable, type SpecColumn } from '@/components/SpecTable';
+
 import dayjs from "@/lib/dayjs";
 import type { ReactNode } from 'react';
 import type { DccCheckTestVo, ExpectKind } from '../../api/types';
@@ -335,7 +336,7 @@ function ObjectSampleTable({ rows }: { rows: SampleRow[] }) {
     return <Typography.Text type="secondary">样本数组为空（0 条）。</Typography.Text>;
   }
 
-  const columns: ColumnsType<SampleRow> = [];
+  const columns: SpecColumn<SampleRow>[] = [];
   const seen = new Set<string>();
   rows.forEach((row) => {
     Object.keys(row).forEach((key) => {
@@ -358,15 +359,17 @@ function ObjectSampleTable({ rows }: { rows: SampleRow[] }) {
     );
   }
 
+  // 试跑样本是只读预览小表：不出序号、不给工具四件套，但骨架仍取 SpecTable（规范 §1：全站只有一份表格实现）。
   return (
-    <Table<SampleRow>
-      size="small"
-      pagination={false}
-      scroll={{ x: 'max-content', y: 260 }}
+    <SpecTable<SampleRow>
+      pageKey="dcc.check-test.samples"
       columns={columns}
       dataSource={rows}
-      rowKey={(_, index) => `sample-row-${index ?? 0}`}
-      style={{ width: '100%' }}
+      rowKey={(record) => `sample-row-${JSON.stringify(record).slice(0, 40)}`}
+      seq={false}
+      tools={[]}
+      pagination={false}
+      className="w-full"
     />
   );
 }
