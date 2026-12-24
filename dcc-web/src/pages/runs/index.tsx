@@ -13,12 +13,13 @@ import { JsonView } from '@/components/ui/JsonView';
 import { StatusTag } from '../../components/StatusTag';
 import { STATUS_OPTIONS, formatDurationMs, formatMs } from '../../dic';
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from '../../components/SpecTable';
+import { orderByParam } from '../../lib/table-sort';
 import type { ColumnFilterValues } from '../../components/crud/column-filter';
 import { usePagedQuery } from '@/lib/usePagedQuery';
 import { activeRecords } from "@/lib/active";
 
 export default function RunPage() {
-  const [sort, setSort] = useState<SpecSort | null>(null);
+  const [sorts, setSorts] = useState<SpecSort[]>([]);
   const page = usePagedQuery<DccCheckRunVo>(checkRunApi.page, {}, 20, 'dcc-runs-page');
   const [items, setItems] = useState<DccCheckItemVo[]>([]);
   /** 表头列筛选：检查项、结果两列各自可筛，参数随分页请求下发 */
@@ -84,10 +85,10 @@ export default function RunPage() {
     },
   ];
 
-  const applySort = (next: SpecSort | null) => {
-    setSort(next);
+  const applySort = (next: SpecSort[]) => {
+    setSorts(next);
     page.search({
-      _orderBy: next ? `${next.field}:${next.dir}` : undefined,
+      _orderBy: next.length > 0 ? orderByParam(next, "") : undefined,
       ...specColumnFilterParams(columns, columnFilters),
     });
   };
@@ -96,7 +97,7 @@ export default function RunPage() {
   const changeColumnFilters = (next: ColumnFilterValues) => {
     setColumnFilters(next);
     page.search({
-      _orderBy: sort ? `${sort.field}:${sort.dir}` : undefined,
+      _orderBy: sorts.length > 0 ? orderByParam(sorts, "") : undefined,
       ...specColumnFilterParams(columns, next),
     });
   };
@@ -116,8 +117,8 @@ export default function RunPage() {
         dataSource={page.data.list}
         minWidth={1100}
         onReload={page.reload}
-        sort={sort}
-        onSortChange={applySort}
+        sorts={sorts}
+        onSortsChange={applySort}
         pagination={{
           current: page.pageNum,
           pageSize: page.pageSize,

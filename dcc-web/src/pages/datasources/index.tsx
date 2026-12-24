@@ -12,6 +12,7 @@ import { datasourceApi } from '../../api/datasource';
 import type { DatasourceKind, DccDatasourceVo } from '../../api/types';
 import { DATASOURCE_KIND_LABEL, DATASOURCE_KIND_OPTIONS } from '../../dic';
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from '../../components/SpecTable';
+import { orderByParam } from '../../lib/table-sort';
 import type { ColumnFilterValues } from '../../components/crud/column-filter';
 import { usePagedQuery } from '@/lib/usePagedQuery';
 import {
@@ -44,7 +45,7 @@ export default function DatasourcePage() {
   const [testingId, setTestingId] = useState<string | null>(null);
   const [toggleId, setToggleId] = useState<string | null>(null);
   /** 列头三态排序（服务端 `_orderBy`） */
-  const [sort, setSort] = useState<SpecSort | null>(null);
+  const [sorts, setSorts] = useState<SpecSort[]>([]);
 
   /**
    * 列声明要提到排序 / 筛选之前：这两个回调都要用它拼列筛选参数与可筛字段表。
@@ -115,12 +116,12 @@ export default function DatasourcePage() {
     },
   ];
 
-  const changeSort = (next: SpecSort | null) => {
-    setSort(next);
+  const changeSort = (next: SpecSort[]) => {
+    setSorts(next);
     page.search({
       _keyword: keyword.trim() || undefined,
       ...specColumnFilterParams(columns, columnFilters),
-      _orderBy: next ? `${next.field}:${next.dir}` : undefined,
+      _orderBy: next.length > 0 ? orderByParam(next, "") : undefined,
     });
   };
 
@@ -130,7 +131,7 @@ export default function DatasourcePage() {
     page.search({
       _keyword: keyword.trim() || undefined,
       ...specColumnFilterParams(columns, next),
-      _orderBy: sort ? `${sort.field}:${sort.dir}` : undefined,
+      _orderBy: sorts.length > 0 ? orderByParam(sorts, "") : undefined,
     });
   };
 
@@ -231,7 +232,7 @@ export default function DatasourcePage() {
               page.search({
                 _keyword: value.trim() || undefined,
                 ...specColumnFilterParams(columns, columnFilters),
-                _orderBy: sort ? `${sort.field}:${sort.dir}` : undefined,
+                _orderBy: sorts.length > 0 ? orderByParam(sorts, "") : undefined,
               })
             }
           />
@@ -245,8 +246,8 @@ export default function DatasourcePage() {
         loading={page.loading}
         dataSource={page.data.list}
         onReload={page.reload}
-        sort={sort}
-        onSortChange={changeSort}
+        sorts={sorts}
+        onSortsChange={changeSort}
         pagination={{
           current: page.pageNum,
           pageSize: page.pageSize,

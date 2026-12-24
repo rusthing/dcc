@@ -35,6 +35,7 @@ import {
   formatMs,
 } from '../../dic';
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from '../../components/SpecTable';
+import { orderByParam } from '../../lib/table-sort';
 import type { ColumnFilterValues } from '../../components/crud/column-filter';
 import { usePagedQuery } from '@/lib/usePagedQuery';
 import { CheckItemFormModal, toCheckItemInput, type CheckItemFormValues } from './CheckItemForm';
@@ -140,7 +141,7 @@ export default function CheckItemPage() {
   // 直接进依赖数组会在定义前取值。
   const [columnParams, setColumnParams] = useState<QueryParams>({});
   const [selectedDatasource, setSelectedDatasource] = useState<string | undefined>();
-  const [sort, setSort] = useState<SpecSort | null>(null);
+  const [sorts, setSorts] = useState<SpecSort[]>([]);
   const fetchPage = useCallback(
     (params: QueryParams) =>
       checkItemApi.page({
@@ -150,10 +151,10 @@ export default function CheckItemPage() {
         _keyword: keyword || undefined,
         _page: Number(params._page ?? 1),
         _size: Number(params._size ?? 10),
-        _orderBy: sort ? `${sort.field}:${sort.dir}` : undefined,
+        _orderBy: sorts.length > 0 ? orderByParam(sorts, "") : undefined,
         ...params,
       }),
-    [groupScope, selectedDatasource, columnParams, keyword, sort],
+    [groupScope, selectedDatasource, columnParams, keyword, sorts],
   );
   const page = usePagedQuery<DccCheckItemVo>(fetchPage, {}, 10, 'dcc-check-items-page');
   const [states, setStates] = useState<Record<string, DccCheckStateVo>>({});
@@ -807,10 +808,10 @@ export default function CheckItemPage() {
           loading={page.loading}
           dataSource={page.data.list}
           onReload={loadAll}
-          sort={sort}
-          onSortChange={(next) => {
-            setSort(next);
-            page.search({ ...page.filters, _orderBy: next ? `${next.field}:${next.dir}` : undefined });
+          sorts={sorts}
+          onSortsChange={(next) => {
+            setSorts(next);
+            page.search({ ...page.filters, _orderBy: next.length > 0 ? orderByParam(next, "") : undefined });
           }}
           pagination={{
             current: page.pageNum,
