@@ -6,7 +6,8 @@
  */
 
 import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { Alert, App, Button, Card, Input, Space, Switch, Tag, Typography, useAuditConfirm } from '@/components/ui/compat';
+import { Alert, App, Button, Card, Space, Switch, Tag, Typography, useAuditConfirm } from '@/components/ui/compat';
+import { SearchInput } from '@/components/ui/primitives';
 import { useState } from 'react';
 import { datasourceApi } from '../../api/datasource';
 import type { DatasourceKind, DccDatasourceVo } from '../../api/types';
@@ -135,6 +136,17 @@ export default function DatasourcePage() {
     });
   };
 
+  /** 关键字输入即查：输入停顿 350ms 自动提交（不用按回车），回车 / 清除立即提交。 */
+  const applyKeyword = (value?: string) => {
+    const next = (value ?? keyword).trim();
+    setKeyword(next);
+    page.search({
+      _keyword: next || undefined,
+      ...specColumnFilterParams(columns, columnFilters),
+      _orderBy: sorts.length > 0 ? orderByParam(sorts, "") : undefined,
+    });
+  };
+
   const openCreate = () => {
     setEditing(null);
     setFormOpen(true);
@@ -222,19 +234,14 @@ export default function DatasourcePage() {
       {page.error && <Alert type="error" showIcon message={page.error.message} style={{ marginBottom: 12 }} />}
       <div className="dcc-toolbar" style={{ marginBottom: 12 }}>
         <Space>
-          <Input.Search
-            allowClear
+          <SearchInput
             placeholder="按名称搜索"
-            style={{ width: 240 }}
+            className="w-[240px]"
+            ariaLabel="按名称搜索数据源"
             value={keyword}
-            onChange={(event) => setKeyword(event.target.value)}
-            onSearch={(value) =>
-              page.search({
-                _keyword: value.trim() || undefined,
-                ...specColumnFilterParams(columns, columnFilters),
-                _orderBy: sorts.length > 0 ? orderByParam(sorts, "") : undefined,
-              })
-            }
+            onChange={setKeyword}
+            onEnter={applyKeyword}
+            onEscape={() => applyKeyword('')}
           />
         </Space>
         <Button type="primary" icon={<Plus />} onClick={openCreate}>新增数据源</Button>

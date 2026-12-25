@@ -39,6 +39,7 @@ import { orderByParam } from '../../lib/table-sort';
 import type { ColumnFilterValues } from '../../components/crud/column-filter';
 import { usePagedQuery } from '@/lib/usePagedQuery';
 import { CheckItemFormModal, toCheckItemInput, type CheckItemFormValues } from './CheckItemForm';
+import { SearchInput } from '@/components/ui/primitives';
 
 const UNGROUPED = '__ungrouped';
 
@@ -766,13 +767,14 @@ export default function CheckItemPage() {
         <div className="dcc-toolbar" style={{ marginBottom: 12 }}>
           <Space wrap>
             <Typography.Text strong>{selectedLabel}</Typography.Text>
-            <Input.Search
-              allowClear
+            <SearchInput
               placeholder="按编码 / 名称搜索"
-              style={{ width: 240 }}
+              className="w-[240px]"
+              ariaLabel="按编码或名称搜索检查项"
               value={keywordInput}
-              onChange={(event) => setKeywordInput(event.target.value)}
-              onSearch={(value) => setKeyword(value.trim())}
+              onChange={setKeywordInput}
+              onEnter={(value) => setKeyword((value ?? keywordInput).trim())}
+              onEscape={() => { setKeywordInput(''); setKeyword(''); }}
             />
             <Select
               allowClear
