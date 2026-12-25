@@ -17,7 +17,7 @@ export const PAGE_COMPONENTS: Record<string, ComponentType> = {
 /** 页面主查询使用真实 GET URN；根资源 URN 可覆盖其 page/tree 子资源授权。 */
 export const PAGE_PERMS: Record<string, string> = {
   datasources: "GET:/dcc/datasource/page",
-  // 事件分类已并入检查项：分类树的读取/写入接口由该页按操作分别调用，页面门只看检查项主查询
+  // 事件分组已并入检查项：分类树的读取/写入接口由该页按操作分别调用，页面门只看检查项主查询
   "check-items": "GET:/dcc/check-item/page-by-group",
   runs: "GET:/dcc/check-run/page",
 };
@@ -41,7 +41,7 @@ export const LEGACY_COMPONENT_ALIASES: Record<string, string> = {
   "check-groups": "check-items",
 };
 
-/** 旧书签地址只在有明确历史证据时登记；事件分类已并入检查项页。 */
+/** 旧书签地址只在有明确历史证据时登记；事件分组已并入检查项页。 */
 export const LEGACY_PATH_REDIRECTS: Record<string, string> = {
   "check-groups": "/check-items",
 };

@@ -44,7 +44,7 @@ describe("dcc 页面 registry / 菜单 / URN", () => {
     expect(PAGE_PERM_EXCEPTIONS.notify).toContain("msg-svr");
   });
 
-  it("旧事件分类地址重定向到检查项", () => {
+  it("旧事件分组地址重定向到检查项", () => {
     expect(LEGACY_PATH_REDIRECTS["check-groups"]).toBe("/check-items");
     expect(STATIC_ROUTES.some((route) => route.path === "check-groups")).toBe(false);
   });

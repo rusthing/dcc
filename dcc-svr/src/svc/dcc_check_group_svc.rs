@@ -275,8 +275,8 @@ impl DccCheckGroupSvc {
         if !config.api.contains_key("alarm") {
             return;
         }
-        if let Err(error) = DccAlarmUtils::sync_categories(&config.dcc.alarm).await {
-            warn!("检查分组写后同步 alarm 分类失败（下次 setup/写操作重试）: {error:#}");
+        if let Err(error) = DccAlarmUtils::sync_event_groups(&config.dcc.alarm).await {
+            warn!("检查分组写后同步 alarm 事件分组失败（下次 setup/写操作重试）: {error:#}");
         }
     }
 

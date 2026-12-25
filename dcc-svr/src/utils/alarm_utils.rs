@@ -5,7 +5,7 @@
 //!
 //! 1. **启动/写后登记**：事件来源 + **每条检查项一条事件策略**，策略名就是检查项
 //!    名称（报警中心里看到的事件就是人认得出的检查项）。模板、提醒间隔等展示与
-//!    调度参数是运营在报警中心维护的数据，登记只补不改；但**名称、分类、收尾方式
+//!    调度参数是运营在报警中心维护的数据，登记只补不改；但**名称、分组、收尾方式
 //!    （`auto_recover`/`allow_manual_close`/`hold_ms`）、防抖三项由检查中心拥有**
 //!    （见 [`sync_policy_contract`]），因为它们决定报警叫什么、发到哪、谁能收尾、
 //!    以及能否成立——检查项改名、换组后必须同步。
@@ -30,15 +30,15 @@ use crate::mo::dcc_check_item::{Entity as ItemEntity, Model as ItemModel};
 use crate::utils::expect_utils::describe_expectation;
 use alarm_api::dic::AlarmCloseKind;
 use alarm_api::dto::{
-    AlarmAlertCloseDto, AlarmAlertLevelQueryDto, AlarmEventCategoryAddDto,
-    AlarmEventCategoryModifyDto, AlarmEventCategoryQueryDto, AlarmEventPolicyAddDto,
+    AlarmAlertCloseDto, AlarmAlertLevelQueryDto, AlarmEventGroupAddDto,
+    AlarmEventGroupModifyDto, AlarmEventGroupQueryDto, AlarmEventPolicyAddDto,
     AlarmEventPolicyAddWithRulesDto, AlarmEventPolicyModifyDto, AlarmEventPolicyQueryDto,
     AlarmEventSourceAddDto, AlarmEventSourceQueryDto, AlarmEventTriggerDto,
     AlarmMessageQueueQueryDto, AlarmPolicyLevelRuleOverrideDto,
 };
-use alarm_api::vo::{AlarmEventCategoryVo, AlarmEventPolicyVo};
+use alarm_api::vo::{AlarmEventGroupVo, AlarmEventPolicyVo};
 use alarm_api_client::{
-    AlarmAlertLevelApiClient, AlarmEventCategoryApiClient, AlarmEventPolicyApiClient,
+    AlarmAlertLevelApiClient, AlarmEventGroupApiClient, AlarmEventPolicyApiClient,
     AlarmEventSourceApiClient, AlarmMessageQueueApiClient, get_alarm_api_client,
 };
 use robotech::api::{RO_CODE_WARNING_DUPLICATE_KEY, U64};
@@ -66,7 +66,7 @@ use wheel_rs::time_utils::now_ms;
 /// 直接就是事件名称，所以这个上限同时也是检查项名称的上限。
 pub const ALERT_NAME_MAX_CHARS: usize = 50;
 
-/// DCC 注册到 alarm 的稳定分组编码统一前缀；归档遗留分类时只处理这一前缀。
+/// DCC 注册到 alarm 的稳定分组编码统一前缀；归档遗留分组时只处理这一前缀。
 const GROUP_CODE_PREFIX: &str = "dcc-check-group-";
 
 /// 严重程度 → 报警级别 ID
@@ -75,12 +75,12 @@ const GROUP_CODE_PREFIX: &str = "dcc-check-group-";
 /// 次都去报警中心查级别。级别是迁移脚本种好的静态配置，进程生命周期内不会变。
 static LEVEL_IDS: OnceLock<HashMap<CheckSeverity, u64>> = OnceLock::new();
 
-/// alarm 聚合客户端尚未挂载分类字段，DCC 用同一份 `[api.alarm]` 配置独立构造。
-static CATEGORY_CLIENT: arc_swap::ArcSwapOption<AlarmEventCategoryApiClient> =
+/// alarm 聚合客户端尚未挂载分组字段，DCC 用同一份 `[api.alarm]` 配置独立构造。
+static EVENT_GROUP_CLIENT: arc_swap::ArcSwapOption<AlarmEventGroupApiClient> =
     arc_swap::ArcSwapOption::const_empty();
 
 /// 同一进程内串行化目录对账，避免并发写接口同时新增同一个稳定 code。
-static CATEGORY_SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static EVENT_GROUP_SYNC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// # 数据检查的报警工具
 pub struct DccAlarmUtils;
@@ -98,12 +98,12 @@ impl DccAlarmUtils {
             .ok()
             .and_then(|app| app.api.get("alarm").cloned())
         {
-            let category_client =
-                AlarmEventCategoryApiClient::new(FeignApiClient::new(api_config).await);
-            CATEGORY_CLIENT.store(Some(std::sync::Arc::new(category_client)));
+            let event_group_client =
+                AlarmEventGroupApiClient::new(FeignApiClient::new(api_config).await);
+            EVENT_GROUP_CLIENT.store(Some(std::sync::Arc::new(event_group_client)));
         }
         let event_source_id = register_event_source(&client.event_source, config).await?;
-        let category_ids = sync_categories_for_source(event_source_id).await?;
+        let event_group_ids = sync_event_groups_for_source(event_source_id).await?;
 
         // 四档严重程度共用一套模板与级别规则，区别只在级别（进而决定队列），
         // 不需要拆成四个事件编码；但每条检查项各自一个事件码，运营才能按项
@@ -145,10 +145,10 @@ impl DccAlarmUtils {
         let db = get_db_conn()?;
         let items = ItemEntity::find().all(db.as_ref()).await?;
         for item in &items {
-            let category_id = match item.group_id {
-                Some(group_id) => Some(category_ids.get(&group_id).copied().ok_or_else(|| {
+            let event_group_id = match item.group_id {
+                Some(group_id) => Some(event_group_ids.get(&group_id).copied().ok_or_else(|| {
                     anyhow::anyhow!(
-                        "检查项 {} 的分组 {group_id} 未映射到 alarm 分类",
+                        "检查项 {} 的分组 {group_id} 未映射到 alarm 事件分组",
                         item.code
                     )
                 })?),
@@ -165,7 +165,7 @@ impl DccAlarmUtils {
                     title_template: "数据检查异常：{{checkName}}".to_string(),
                     content_template: BREACH_CONTENT_TEMPLATE.to_string(),
                     remark: Some(format!("数据检查：{}", truncate(&item.code, 40))),
-                    category_id,
+                    group_id: event_group_id,
                 },
                 config,
                 event_source_id,
@@ -186,15 +186,15 @@ impl DccAlarmUtils {
         Ok(())
     }
 
-    /// # 轻量同步检查分组到 alarm 分类
+    /// # 轻量同步检查分组到 alarm 事件分组
     ///
-    /// 供分组新增、改名、移动、删除后的服务写后钩子调用：只确保来源与分类目录一致，
+    /// 供分组新增、改名、移动、删除后的服务写后钩子调用：只确保来源与分组目录一致，
     /// 不重跑级别解析和全部检查项策略。失败由调用方记日志，不回滚本地分组。
-    pub async fn sync_categories(config: &DccAlarmConfig) -> anyhow::Result<()> {
+    pub async fn sync_event_groups(config: &DccAlarmConfig) -> anyhow::Result<()> {
         let client = get_alarm_api_client()
-            .map_err(|e| anyhow::anyhow!("未配置 `[api.alarm]`，分类无法登记: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("未配置 `[api.alarm]`，分组无法登记: {e}"))?;
         let event_source_id = register_event_source(&client.event_source, config).await?;
-        sync_categories_for_source(event_source_id)
+        sync_event_groups_for_source(event_source_id)
             .await
             .map(|_| ())
     }
@@ -396,18 +396,18 @@ impl DccAlarmUtils {
     }
 }
 
-/// # 同步本地分组目录并返回本地分组 ID → alarm 分类 ID
+/// # 同步本地分组目录并返回本地分组 ID → alarm 事件分组 ID
 ///
 /// 调用方负责来源登记；本函数不再处理级别和检查项策略。按本地 `tree_code`
-/// 升序保证新增/移动时父分类先于子分类完成。远端多出的旧分类只归档，不删除：
-/// 它们可能仍被历史或现有策略引用，alarm 会拒绝删除在用分类。
-async fn sync_categories_for_source(
+/// 升序保证新增/移动时父分组先于子分组完成。远端多出的旧分组只归档，不删除：
+/// 它们可能仍被历史或现有策略引用，alarm 会拒绝删除在用分组。
+async fn sync_event_groups_for_source(
     event_source_id: u64,
 ) -> anyhow::Result<HashMap<i64, u64>> {
-    let client = CATEGORY_CLIENT
+    let client = EVENT_GROUP_CLIENT
         .load_full()
-        .ok_or_else(|| anyhow::anyhow!("alarm 分类客户端尚未初始化"))?;
-    let _guard = CATEGORY_SYNC_LOCK.lock().await;
+        .ok_or_else(|| anyhow::anyhow!("alarm 事件分组客户端尚未初始化"))?;
+    let _guard = EVENT_GROUP_SYNC_LOCK.lock().await;
 
     let db = get_db_conn()?;
     let groups = GroupEntity::find()
@@ -417,19 +417,19 @@ async fn sync_categories_for_source(
     let local_by_tree: HashMap<&str, &GroupModel> =
         groups.iter().map(|group| (group.tree_code.as_str(), group)).collect();
 
-    let query = AlarmEventCategoryQueryDto {
+    let query = AlarmEventGroupQueryDto {
         event_source_id: Some(U64(event_source_id)),
         ..Default::default()
     };
     let remote = client
         .list_by_query_dto(&query, SYS_OPERATOR_USER_ID)
         .await
-        .map_err(|e| anyhow::anyhow!("查询 alarm 分类失败: {e:?}"))?
+        .map_err(|e| anyhow::anyhow!("查询 alarm 事件分组失败: {e:?}"))?
         .extra
         .unwrap_or_default();
     let remote_parent_by_code = remote_parent_codes(&remote);
-    let mut remote_by_code: HashMap<String, AlarmEventCategoryVo> =
-        remote.into_iter().map(|category| (category.code.clone(), category)).collect();
+    let mut remote_by_code: HashMap<String, AlarmEventGroupVo> =
+        remote.into_iter().map(|event_group| (event_group.code.clone(), event_group)).collect();
     let mut id_by_group = HashMap::with_capacity(groups.len());
 
     for group in &groups {
@@ -438,8 +438,8 @@ async fn sync_categories_for_source(
             .map(|parent| parent.code.clone());
         let expected_remark = group.remark.clone();
 
-        let category_id = if let Some(existing) = remote_by_code.get(&group.code) {
-            sync_one_category(
+        let event_group_id = if let Some(existing) = remote_by_code.get(&group.code) {
+            sync_one_event_group(
                 &client,
                 existing,
                 &group.name,
@@ -450,7 +450,7 @@ async fn sync_categories_for_source(
             .await?;
             existing.id.0
         } else {
-            add_category(
+            add_event_group(
                 &client,
                 event_source_id,
                 &group.code,
@@ -466,21 +466,21 @@ async fn sync_categories_for_source(
             existing.remark = expected_remark.clone();
             existing.archived = false;
         }
-        id_by_group.insert(group.id, category_id);
+        id_by_group.insert(group.id, event_group_id);
     }
 
-    // 本地已不存在的分类可能来自已删除分组。仅归档，保留策略与报警历史。
-    for category in remote_by_code.values() {
-        if category.external
-            && category.code.starts_with(GROUP_CODE_PREFIX)
-            && !groups.iter().any(|group| group.code == category.code)
+    // 本地已不存在的分组可能来自已删除分组。仅归档，保留策略与报警历史。
+    for event_group in remote_by_code.values() {
+        if event_group.external
+            && event_group.code.starts_with(GROUP_CODE_PREFIX)
+            && !groups.iter().any(|group| group.code == event_group.code)
         {
-            archive_category(&client, category).await?;
+            archive_event_group(&client, event_group).await?;
         }
     }
 
     info!(
-        "检查分组已对账到 alarm 分类: source={}, local={}",
+        "检查分组已对账到 alarm 事件分组: source={}, local={}",
         event_source_id,
         groups.len()
     );
@@ -493,31 +493,31 @@ fn parent_tree_code(tree_code: &str) -> Option<&str> {
 }
 
 /// alarm 列表 VO 不带 parentCode，用同一来源内的 treeCode 路径反推稳定父 code。
-fn remote_parent_codes(rows: &[AlarmEventCategoryVo]) -> HashMap<String, Option<String>> {
+fn remote_parent_codes(rows: &[AlarmEventGroupVo]) -> HashMap<String, Option<String>> {
     let code_by_tree: HashMap<&str, &str> = rows
         .iter()
-        .map(|category| (category.tree_code.as_str(), category.code.as_str()))
+        .map(|event_group| (event_group.tree_code.as_str(), event_group.code.as_str()))
         .collect();
     rows.iter()
-        .map(|category| {
-            let parent = parent_tree_code(&category.tree_code)
+        .map(|event_group| {
+            let parent = parent_tree_code(&event_group.tree_code)
                 .and_then(|parent_tree| code_by_tree.get(parent_tree))
                 .map(|code| (*code).to_string());
-            (category.code.clone(), parent)
+            (event_group.code.clone(), parent)
         })
         .collect()
 }
 
-/// 新增一个外部分类；并发撞稳定 code 唯一键时退回查询已有记录。
-async fn add_category(
-    client: &AlarmEventCategoryApiClient,
+/// 新增一个外部分组；并发撞稳定 code 唯一键时退回查询已有记录。
+async fn add_event_group(
+    client: &AlarmEventGroupApiClient,
     event_source_id: u64,
     code: &str,
     name: &str,
     remark: Option<&str>,
     parent_code: Option<&str>,
 ) -> anyhow::Result<u64> {
-    let dto = AlarmEventCategoryAddDto {
+    let dto = AlarmEventGroupAddDto {
         event_source_id: Some(U64(event_source_id)),
         code: Some(code.to_string()),
         name: Some(name.to_string()),
@@ -531,10 +531,10 @@ async fn add_category(
     match client.add(&dto).await {
         Ok(ro) if ro.is_ok() => ro
             .extra
-            .map(|category| category.id.0)
-            .ok_or_else(|| anyhow::anyhow!("新增 alarm 分类 {code} 未返回记录")),
+            .map(|event_group| event_group.id.0)
+            .ok_or_else(|| anyhow::anyhow!("新增 alarm 事件分组 {code} 未返回记录")),
         Ok(ro) if ro.is_warn_code(RO_CODE_WARNING_DUPLICATE_KEY) => {
-            let query = AlarmEventCategoryQueryDto {
+            let query = AlarmEventGroupQueryDto {
                 event_source_id: Some(U64(event_source_id)),
                 code: Some(code.to_string()),
                 ..Default::default()
@@ -542,27 +542,27 @@ async fn add_category(
             let existing = client
                 .get_by_query_dto(&query, SYS_OPERATOR_USER_ID)
                 .await
-                .map_err(|e| anyhow::anyhow!("复查已存在 alarm 分类 {code} 失败: {e:?}"))?
+                .map_err(|e| anyhow::anyhow!("复查已存在 alarm 事件分组 {code} 失败: {e:?}"))?
                 .extra
-                .ok_or_else(|| anyhow::anyhow!("alarm 分类 {code} 唯一键冲突但查询不到"))?;
+                .ok_or_else(|| anyhow::anyhow!("alarm 事件分组 {code} 唯一键冲突但查询不到"))?;
             Ok(existing.id.0)
         }
-        Ok(ro) => anyhow::bail!("新增 alarm 分类 {code} 失败: {ro:?}"),
-        Err(e) => anyhow::bail!("新增 alarm 分类 {code} 失败: {e:?}"),
+        Ok(ro) => anyhow::bail!("新增 alarm 事件分组 {code} 失败: {ro:?}"),
+        Err(e) => anyhow::bail!("新增 alarm 事件分组 {code} 失败: {e:?}"),
     }
 }
 
 /// 只修改 DCC 拥有的展示字段、父级和归档状态；code/source/treeCode 不动。
-async fn sync_one_category(
-    client: &AlarmEventCategoryApiClient,
-    existing: &AlarmEventCategoryVo,
+async fn sync_one_event_group(
+    client: &AlarmEventGroupApiClient,
+    existing: &AlarmEventGroupVo,
     name: &str,
     remark: Option<&str>,
     parent_code: Option<&str>,
     old_parent_code: Option<&str>,
 ) -> anyhow::Result<()> {
     let parent_changed = parent_code != old_parent_code;
-    let modify = AlarmEventCategoryModifyDto {
+    let modify = AlarmEventGroupModifyDto {
         id: Some(U64(existing.id.0)),
         name: (existing.name != name).then(|| name.to_string()),
         remark: (existing.remark.as_deref() != remark).then(|| remark.map(str::to_string)),
@@ -582,32 +582,32 @@ async fn sync_one_category(
     }
     match client.modify(&modify).await {
         Ok(ro) if ro.is_ok() => Ok(()),
-        Ok(ro) => anyhow::bail!("修改 alarm 分类 {} 失败: {ro:?}", existing.code),
-        Err(e) => anyhow::bail!("修改 alarm 分类 {} 失败: {e:?}", existing.code),
+        Ok(ro) => anyhow::bail!("修改 alarm 事件分组 {} 失败: {ro:?}", existing.code),
+        Err(e) => anyhow::bail!("修改 alarm 事件分组 {} 失败: {e:?}", existing.code),
     }
 }
 
-/// 归档远端遗留分类，不触碰其策略绑定。
-async fn archive_category(
-    client: &AlarmEventCategoryApiClient,
-    category: &AlarmEventCategoryVo,
+/// 归档远端遗留分组，不触碰其策略绑定。
+async fn archive_event_group(
+    client: &AlarmEventGroupApiClient,
+    event_group: &AlarmEventGroupVo,
 ) -> anyhow::Result<()> {
-    if category.archived {
+    if event_group.archived {
         return Ok(());
     }
-    let modify = AlarmEventCategoryModifyDto {
-        id: Some(U64(category.id.0)),
+    let modify = AlarmEventGroupModifyDto {
+        id: Some(U64(event_group.id.0)),
         archived: Some(true),
         _current_user_id: U64(SYS_OPERATOR_USER_ID),
         ..Default::default()
     };
     match client.modify(&modify).await {
         Ok(ro) if ro.is_ok() => {
-            info!("alarm 遗留分类 {} 已归档", category.code);
+            info!("alarm 遗留分组 {} 已归档", event_group.code);
             Ok(())
         }
-        Ok(ro) => anyhow::bail!("归档 alarm 分类 {} 失败: {ro:?}", category.code),
-        Err(e) => anyhow::bail!("归档 alarm 分类 {} 失败: {e:?}", category.code),
+        Ok(ro) => anyhow::bail!("归档 alarm 事件分组 {} 失败: {ro:?}", event_group.code),
+        Err(e) => anyhow::bail!("归档 alarm 事件分组 {} 失败: {e:?}", event_group.code),
     }
 }
 
@@ -626,7 +626,7 @@ struct PolicySpec {
     title_template: String,
     content_template: String,
     remark: Option<String>,
-    category_id: Option<u64>,
+    group_id: Option<u64>,
 }
 
 /// # 拼 labels（模板变量 + 指纹）
@@ -763,7 +763,7 @@ async fn query_message_queue(
 /// 维护的数据，服务重启不应该把它们覆盖回默认值。
 ///
 /// **例外是五个字段，它们由检查中心拥有**，见 [`sync_policy_contract`]：名称、
-/// 分类、消息指向、收尾方式（`auto_recover`/`allow_manual_close`/`hold_ms`）。
+/// 分组、消息指向、收尾方式（`auto_recover`/`allow_manual_close`/`hold_ms`）。
 /// 它们决定报警叫什么、发到哪条消息、谁能收尾、以及能不能被窗口悄悄销掉，
 /// 必须跟着检查中心「唯一真源」的语义走。
 ///
@@ -790,9 +790,9 @@ async fn register_event_policy_with_rules(
         title_template: Some(Some(spec.title_template)),
         content_template: Some(Some(spec.content_template)),
         event_source_id: Some(U64(event_source_id)),
-        // 数值可空 DTO 的 null 表示未提交；0 是 alarm 约定的「未分类」哨兵，
+        // 数值可空 DTO 的 null 表示未提交；0 是 alarm 约定的「未分组」哨兵，
         // 由 alarm 写入钩子改写成显式 NULL。
-        category_id: Some(Some(U64(spec.category_id.unwrap_or(0)))),
+        group_id: Some(Some(U64(spec.group_id.unwrap_or(0)))),
         level_group_id: Some(U64(level_group_id)),
         // 级别与队列都留空 = 级别规则路由
         alert_level_id: Some(None),
@@ -854,8 +854,8 @@ fn policy_contract_drift(
     if existing.name != spec.name {
         drift.push("name");
     }
-    if existing.category_id.as_ref().map(|id| id.0) != spec.category_id {
-        drift.push("categoryId");
+    if existing.group_id.as_ref().map(|id| id.0) != spec.group_id {
+        drift.push("groupId");
     }
     if existing.msg_event_code.is_some() {
         drift.push("msgEventCode");
@@ -888,7 +888,7 @@ fn policy_contract_drift(
 /// 级别规则）一律不碰：
 ///
 /// - `name`：事件名称就是检查项名称，检查项改名后必须跟着改；
-/// - `category_id`：跟随检查项所属分组，未分组显式清空；
+/// - `event_group_id`：跟随检查项所属分组，未分组显式清空；
 /// - `msg_event_code`：必须为空，通知发到「本策略事件码对应的那条消息」，也就是
 ///   检查项自己的消息记录；指到共享消息会让消息名退化成事件码；
 /// - `auto_recover`：必须为 false，否则报警中心会在合并窗口/`hold_ms` 到期时
@@ -934,8 +934,8 @@ async fn sync_policy_contract(
     if existing.name != spec.name {
         modify.name = Some(spec.name.clone());
     }
-    if existing.category_id.as_ref().map(|id| id.0) != spec.category_id {
-        modify.category_id = Some(Some(U64(spec.category_id.unwrap_or(0))));
+    if existing.group_id.as_ref().map(|id| id.0) != spec.group_id {
+        modify.group_id = Some(Some(U64(spec.group_id.unwrap_or(0))));
     }
     if existing.msg_event_code.is_some() {
         modify.msg_event_code = Some(None);
@@ -1039,7 +1039,7 @@ mod tests {
             title_template: "t".to_string(),
             content_template: "c".to_string(),
             remark: None,
-            category_id: None,
+            group_id: None,
         }
     }
 

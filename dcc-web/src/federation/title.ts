@@ -15,7 +15,7 @@ const LOCAL_TITLES: Record<string, string> = {
   runs: "运行记录",
 };
 
-/** 事件分类已并入检查项：旧地址重定向期间沿用新页标题。 */
+/** 事件分组已并入检查项：旧地址重定向期间沿用新页标题。 */
 const ALIAS_TITLES: Record<string, string> = {
   "check-groups": "检查项",
 };

@@ -235,7 +235,7 @@ body:has(#root.dcc-federated),
   line-height: 1.7;
 }
 
-/* 检查项：左侧事件分类树 + 右侧检查项表 */
+/* 检查项：左侧事件分组树 + 右侧检查项表 */
 .dcc-split {
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr);
@@ -270,7 +270,7 @@ body:has(#root.dcc-federated),
   white-space: nowrap;
 }
 
-/* 事件分类树节点：名称 + 检查项数，操作在 hover / 键盘聚焦时出现 */
+/* 事件分组树节点：名称 + 检查项数，操作在 hover / 键盘聚焦时出现 */
 .dcc-tree-node {
   display: flex;
   align-items: center;

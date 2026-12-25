@@ -1,7 +1,7 @@
 /**
  * # 检查项
  *
- * 左侧是事件分类树（即检查分组）：管理分类的增删改查与拖拽都在这棵树上完成，
+ * 左侧是事件分组树（即检查分组）：管理分组的增删改查与拖拽都在这棵树上完成，
  * 选中父组按整棵子树筛，选中「未分组」只看没有 groupId 的项。
  * 状态不在检查项表里：列表按 `itemId` 关联 `check-state` 展示当前状态。
  * 四个动作：试跑（不落库）、立即执行、静默、编辑。
@@ -45,13 +45,13 @@ import { SearchInput } from '@/components/ui/primitives';
 const UNGROUPED = '__ungrouped';
 
 const LOAD_ERROR_LABEL: Record<string, string> = {
-  groups: '事件分类',
+  groups: '事件分组',
   states: '当前状态',
   datasources: '数据源列表',
   scanConfig: '扫描配置',
 };
 
-/** 把分类树拍平成 id -> 名称路径，列表里展示完整路径 */
+/** 把分组树拍平成 id -> 名称路径，列表里展示完整路径 */
 function pathMap(list: DccCheckGroupTreeVo[], prefix: string[] = []): Map<string, string[]> {
   const map = new Map<string, string[]>();
   for (const node of list) {
@@ -130,7 +130,7 @@ export default function CheckItemPage() {
   const [groupParentCode, setGroupParentCode] = useState<string | null>(null);
   const [groupSubmitting, setGroupSubmitting] = useState(false);
   const [columnFilters, setColumnFilters] = useState<ColumnFilterValues>({});
-  /** 选中分类的整棵子树折叠成 `group_id` 的 Bean Searcher 条件；未分组是 `nl`。 */
+  /** 选中分组的整棵子树折叠成 `group_id` 的 Bean Searcher 条件；未分组是 `nl`。 */
   const groupScope = useMemo<QueryParams>(() => {
     if (!selectedGroup) return {};
     if (selectedGroup === UNGROUPED) return { 'group_id-op': 'nl' };
@@ -196,7 +196,7 @@ export default function CheckItemPage() {
       setGroupTree(await checkGroupApi.tree());
       clearLoadError('groups');
     } catch (error) {
-      // 分类只是导航辅助：失败时退回「全部」，但必须说明树是空的，不是真没分类
+      // 分组只是导航辅助：失败时退回「全部」，但必须说明树是空的，不是真没分组
       setGroupTree([]);
       markLoadError('groups', error);
     } finally {
@@ -254,7 +254,7 @@ export default function CheckItemPage() {
     void loadScanConfig();
   }, [loadStates, loadGroups, loadDatasources, loadScanConfig]);
 
-  // 选中分类或提交关键字后回到第一页；fetchPage 闭包已拿到最新条件
+  // 选中分组或提交关键字后回到第一页；fetchPage 闭包已拿到最新条件
   useEffect(() => {
     page.search({});
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -308,14 +308,14 @@ export default function CheckItemPage() {
           ...(nextParent !== (editingGroup.parentCode ?? null) ? { parentCode: nextParent } : {}),
           remark: values.remark?.trim() || null,
         });
-        message.success('事件分类已更新');
+        message.success('事件分组已更新');
       } else {
         await checkGroupApi.add({
           name: values.name.trim(),
           parentCode: values.parentCode ?? null,
           remark: values.remark?.trim() || null,
         });
-        message.success('事件分类已新增');
+        message.success('事件分组已新增');
       }
       setGroupFormOpen(false);
       await loadGroups();
@@ -330,7 +330,7 @@ export default function CheckItemPage() {
   const removeGroup = async (group: FlatGroup) => {
     try {
       await checkGroupApi.remove(group.id);
-      message.success(`事件分类「${group.name}」已删除`);
+      message.success(`事件分组「${group.name}」已删除`);
       if (selectedGroup && (selectedGroup === group.treeCode || selectedGroup.startsWith(group.treeCode))) {
         setSelectedGroup(null);
       }
@@ -370,9 +370,9 @@ export default function CheckItemPage() {
                 <span className="dcc-tree-node-count">{node.totalItemCount}</span>
               </span>
               <span className="dcc-tree-node-actions">
-                <TreeAction label="新增子分类" onClick={() => openGroupCreate(group)}><Plus size={13} /></TreeAction>
-                <TreeAction label="编辑分类" onClick={() => openGroupEdit(group)}><Pencil size={13} /></TreeAction>
-                <TreeAction label="删除分类" danger onClick={() => void auditConfirm({
+                <TreeAction label="新增子分组" onClick={() => openGroupCreate(group)}><Plus size={13} /></TreeAction>
+                <TreeAction label="编辑分组" onClick={() => openGroupEdit(group)}><Pencil size={13} /></TreeAction>
+                <TreeAction label="删除分组" danger onClick={() => void auditConfirm({
                   title: `删除「${node.name}」？`,
                   content: '会连同整棵子树一起删除；子树里有检查项时服务端会拒绝。请输入审核口令。',
                   okText: '删除',
@@ -415,7 +415,7 @@ export default function CheckItemPage() {
     selectedGroup === UNGROUPED
       ? '未分组'
       : selectedGroup
-        ? groupNameByCode.get(selectedGroup) ?? '分类'
+        ? groupNameByCode.get(selectedGroup) ?? '分组'
         : '全部检查项';
 
   const openCreate = () => {
@@ -616,7 +616,7 @@ export default function CheckItemPage() {
       ),
     },
     {
-      title: '分类路径',
+      title: '分组路径',
       width: 110,
       filter: {
         field: 'group_id', type: 'id', emptyOp: 'null',
@@ -698,16 +698,16 @@ export default function CheckItemPage() {
     <div className="dcc-split">
       <Card
         className="dcc-card dcc-group-panel"
-        title="事件分类"
+        title="事件分组"
         size="small"
         extra={
           <Space size={0}>
-            <Tooltip title="新增根分类">
-              <Button type="text" size="small" icon={<Plus />} aria-label="新增根分类"
+            <Tooltip title="新增根分组">
+              <Button type="text" size="small" icon={<Plus />} aria-label="新增根分组"
                 onClick={() => openGroupCreate(null)} />
             </Tooltip>
-            <Tooltip title="刷新分类">
-              <Button type="text" size="small" icon={<RefreshCw />} aria-label="刷新分类"
+            <Tooltip title="刷新分组">
+              <Button type="text" size="small" icon={<RefreshCw />} aria-label="刷新分组"
                 loading={groupsLoading} onClick={() => void loadGroups()} />
             </Tooltip>
           </Space>
@@ -717,7 +717,7 @@ export default function CheckItemPage() {
           <Alert
             type="warning"
             showIcon
-            message="事件分类加载失败，当前显示的是空树"
+            message="事件分组加载失败，当前显示的是空树"
             description={loadErrors.groups}
             action={<Button size="small" onClick={() => void loadGroups()}>重试</Button>}
             style={{ marginBottom: 8 }}
@@ -726,7 +726,7 @@ export default function CheckItemPage() {
         <Input
           allowClear
           prefix={<Search />}
-          placeholder="过滤分类名称"
+          placeholder="过滤分组名称"
           size="small"
           value={groupKeyword}
           onChange={(event) => setGroupKeyword(event.target.value)}
@@ -927,7 +927,7 @@ export default function CheckItemPage() {
 
       <Modal
         open={groupFormOpen}
-        title={editingGroup ? `编辑分类 · ${editingGroup.name}` : groupParentCode ? '新增子分类' : '新增根分类'}
+        title={editingGroup ? `编辑分组 · ${editingGroup.name}` : groupParentCode ? '新增子分组' : '新增根分组'}
         okText="保存"
         confirmLoading={groupSubmitting}
         onCancel={() => setGroupFormOpen(false)}
@@ -937,26 +937,26 @@ export default function CheckItemPage() {
         <Form form={groupForm} layout="vertical" requiredMark="optional">
           <Form.Item
             name="name"
-            label="分类名称"
-            rules={[{ required: true, message: '分类名称必填' }, { max: 50, message: '最多 50 字' }]}
+            label="分组名称"
+            rules={[{ required: true, message: '分组名称必填' }, { max: 50, message: '最多 50 字' }]}
           >
             <Input maxLength={50} placeholder="如 订单域 / 履约 / 超时检查" />
           </Form.Item>
           <Form.Item
             name="parentCode"
-            label="父分类"
-            extra="不选表示根分类；移动后服务端会自动重算整棵子树的路径编码。"
+            label="父分组"
+            extra="不选表示根分组；移动后服务端会自动重算整棵子树的路径编码。"
           >
             <TreeSelect
               allowClear
               treeDefaultExpandAll
               treeData={parentOptions}
-              placeholder="根分类"
+              placeholder="根分组"
               onChange={(value) => setGroupParentCode(value ?? null)}
             />
           </Form.Item>
           <Form.Item name="remark" label="备注" rules={[{ max: 200, message: '最多 200 字' }]}>
-            <Input.TextArea rows={2} maxLength={200} showCount placeholder="这个分类放哪类检查" />
+            <Input.TextArea rows={2} maxLength={200} showCount placeholder="这个分组放哪类检查" />
           </Form.Item>
         </Form>
       </Modal>
