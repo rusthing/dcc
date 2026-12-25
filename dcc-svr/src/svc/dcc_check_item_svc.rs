@@ -496,17 +496,12 @@ impl DccCheckItemSvc {
         if let Some(datasource_id) = dto.datasource_id {
             query = query.filter(ItemColumn::DatasourceId.eq(datasource_id.to_db_value()));
         }
-        if let Some(keyword) = dto
-            .keyword
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-        {
-            query = query.filter(
-                sea_orm::Condition::any()
-                    .add(ItemColumn::Code.contains(keyword))
-                    .add(ItemColumn::Name.contains(keyword)),
-            );
+        if let Some(keyword) = dto.keyword.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            // 多关键字 AND + 单关键字跨列 OR（大小写不敏感、通配符按字面量）统一走 robotech。
+            query = query.filter(robotech::dao::build_like_condition(
+                keyword,
+                &[ItemColumn::Code, ItemColumn::Name],
+            ));
         }
         let page_num = dto.page_num.unwrap_or(1).max(1);
         let page_size = dto.page_size.unwrap_or(10).clamp(1, 200);

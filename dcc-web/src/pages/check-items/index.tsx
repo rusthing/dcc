@@ -8,6 +8,7 @@
  */
 
 import { BellOff, BellRing, Copy, MoreHorizontal, Pencil, PlayCircle, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { keywordMatcher } from "@/lib/keyword";
 import { Alert, App, Button, Card, DatePicker, Descriptions, Empty, Form, Input, Modal, Select, Space, Switch, Dropdown, Tag, Tooltip, Tree, TreeSelect, Typography, useAuditConfirm } from '@/components/ui/compat';
 import type { LegacyTreeNode as DataNode, TreeSelectProps } from '@/components/ui/compat';
 import dayjs, { type Dayjs } from "@/lib/dayjs";
@@ -71,13 +72,14 @@ function flattenGroups(list: DccCheckGroupTreeVo[], depth = 0): FlatGroup[] {
 
 /** 过滤时保留命中节点及其祖先，避免子树被摘掉后看不出层级 */
 function filterGroups(list: DccCheckGroupTreeVo[], keyword: string): DccCheckGroupTreeVo[] {
-  const text = keyword.trim().toLowerCase();
-  if (!text) return list;
-  return list.flatMap((node) => {
-    if (node.name.toLowerCase().includes(text)) return [node];
-    const children = filterGroups(node.children, keyword);
-    return children.length ? [{ ...node, children }] : [];
-  });
+  const matches = keywordMatcher(keyword);
+  const walk = (nodes: DccCheckGroupTreeVo[]): DccCheckGroupTreeVo[] =>
+    nodes.flatMap((node) => {
+      if (matches(node.name)) return [node];
+      const children = walk(node.children);
+      return children.length ? [{ ...node, children }] : [];
+    });
+  return walk(list);
 }
 
 /** 树节点上的小操作：包在 compat Tree 的标题 button 里，用 span 避免嵌套 button */
