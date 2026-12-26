@@ -825,6 +825,7 @@ async fn register_event_policy_with_rules(
     let with_rules = AlarmEventPolicyAddWithRulesDto {
         policy: add_dto,
         level_rules,
+        timeout_rules: Vec::new(),
     };
 
     match api_client.add_with_rules(&with_rules).await {
