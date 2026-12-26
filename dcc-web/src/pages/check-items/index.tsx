@@ -592,9 +592,16 @@ export default function CheckItemPage() {
   /** 列筛选一律走服务端检索参数：字段名用实体列 snake_case，聚合出来的状态列不声明 `filter`。 */
   const columns: SpecColumn<DccCheckItemVo>[] = [
     {
-      title: '名称 / 编码',
-      width: 170,
-      filter: { field: 'name', type: 'code', required: true },
+      title: '名称 / 编码 / 事件码',
+      dataIndex: 'name',
+      width: 195,
+      filter: {
+        fields: [
+          { label: '名称', field: 'name', type: 'text', required: true, placeholder: '名称包含…' },
+          { label: '编码', field: 'code', type: 'text', required: true, placeholder: '编码包含…' },
+          { label: '事件码', field: 'event_code', type: 'text', required: true, placeholder: '事件码包含…' },
+        ],
+      },
       render: (_, record) => (
         <Space direction="vertical" size={0} style={{ maxWidth: 155 }}>
           <Typography.Text strong ellipsis={{ tooltip: record.name }}>{record.name}</Typography.Text>
