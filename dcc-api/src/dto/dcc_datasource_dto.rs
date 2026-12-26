@@ -15,6 +15,7 @@ pub struct DccDatasourceDto {
     /// @len 1..=50
     pub name: String,
     /// 类型
+    /// @values
     pub kind: DatasourceKind,
     /// 主机；SQLite 留空
     /// @len 0..=255

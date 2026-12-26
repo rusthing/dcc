@@ -13,6 +13,9 @@ import { datasourceApi } from '../../api/datasource';
 import type { DatasourceKind, DccDatasourceVo } from '../../api/types';
 import { DATASOURCE_KIND_LABEL, DATASOURCE_KIND_OPTIONS } from '../../dic';
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from '../../components/SpecTable';
+import { columnValuesLoader } from '@/lib/crud-api';
+
+const loadColumnValues = columnValuesLoader('/dcc/datasource');
 import { orderByParam } from '../../lib/table-sort';
 import type { ColumnFilterValues } from '../../components/crud/column-filter';
 import { usePagedQuery } from '@/lib/usePagedQuery';
@@ -61,6 +64,7 @@ export default function DatasourcePage() {
       filter: {
         type: 'number',
         required: true,
+        dbValues: true,
         field: 'kind',
         options: DATASOURCE_KIND_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
       },
@@ -269,6 +273,7 @@ export default function DatasourcePage() {
         columns={columns}
         columnFilters={columnFilters}
         onColumnFiltersChange={changeColumnFilters}
+        loadColumnValues={loadColumnValues}
         locale={{ emptyText: '还没有数据源；先加一个只读账号的连接' }}
       />
 

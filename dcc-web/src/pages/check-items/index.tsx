@@ -36,6 +36,7 @@ import {
   formatMs,
 } from '../../dic';
 import { SpecTable, specColumnFilterParams, type SpecColumn, type SpecSort } from '../../components/SpecTable';
+import { columnValuesLoader } from '@/lib/crud-api';
 import { orderByParam } from '../../lib/table-sort';
 import type { ColumnFilterValues } from '../../components/crud/column-filter';
 import { usePagedQuery } from '@/lib/usePagedQuery';
@@ -144,6 +145,15 @@ export default function CheckItemPage() {
   // 直接进依赖数组会在定义前取值。
   const [columnParams, setColumnParams] = useState<QueryParams>({});
   const [selectedDatasource, setSelectedDatasource] = useState<string | undefined>();
+  /** 列数据库值筛选与页面树的固定范围同口径（分组子树 + 数据源） */
+  const loadColumnValues = useMemo(
+    () =>
+      columnValuesLoader('/dcc/check-item', {
+        ...groupScope,
+        ...(selectedDatasource ? { datasource_id: selectedDatasource } : {}),
+      }),
+    [groupScope, selectedDatasource],
+  );
   const [sorts, setSorts] = useState<SpecSort[]>([]);
   const fetchPage = useCallback(
     (params: QueryParams) =>
@@ -626,7 +636,7 @@ export default function CheckItemPage() {
       title: '分组路径',
       width: 110,
       filter: {
-        field: 'group_id', type: 'id', emptyOp: 'null',
+        field: 'group_id', type: 'id', emptyOp: 'null', dbValues: true,
         loadOptions: async () => flattenGroups(groupTree).map((group) => ({ value: String(group.id), label: group.name })),
       },
       render: (_, record) => <Typography.Text ellipsis={{ tooltip: groupPathOf(record) }}>{groupPathOf(record)}</Typography.Text>,
@@ -842,6 +852,7 @@ export default function CheckItemPage() {
             setColumnParams(specColumnFilterParams(columns, next));
             page.search({});
           }}
+          loadColumnValues={loadColumnValues}
           locale={{ emptyText: <Empty description={selectedGroup || selectedDatasource || keyword ? '当前筛选条件下没有检查项' : '还没有检查项；先建一条只读 SQL 试试'} /> }}
         />
       </Card>
