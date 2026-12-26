@@ -17,6 +17,7 @@
 {"m":"GET","p":"/dcc/datasource/search/list","a":"authz","g":"009001001"}
 {"m":"GET","p":"/dcc/datasource/search/list-ex","a":"authz","g":"009001001"}
 {"m":"GET","p":"/dcc/datasource/search/page","a":"authz","g":"009001001"}
+{"m":"GET","p":"/dcc/datasource/search/values","a":"authz","g":"009001001"}
 {"m":"GET","p":"/dcc/datasource/search/page-ex","a":"authz","g":"009001001"}
 {"m":"GET","p":"/dcc/datasource/search/{id}","a":"authz","g":"009001001"}
 {"m":"POST","p":"/dcc/datasource/sync","a":"authz","g":"009001001"}
@@ -45,6 +46,7 @@
 {"m":"GET","p":"/dcc/check-group/search/list","a":"authz","g":"009001002"}
 {"m":"GET","p":"/dcc/check-group/search/list-ex","a":"authz","g":"009001002"}
 {"m":"GET","p":"/dcc/check-group/search/page","a":"authz","g":"009001002"}
+{"m":"GET","p":"/dcc/check-group/search/values","a":"authz","g":"009001002"}
 {"m":"GET","p":"/dcc/check-group/search/page-ex","a":"authz","g":"009001002"}
 {"m":"GET","p":"/dcc/check-group/search/{id}","a":"authz","g":"009001002"}
 {"m":"POST","p":"/dcc/check-group/sync","a":"authz","g":"009001002"}
@@ -74,6 +76,7 @@
 {"m":"GET","p":"/dcc/check-item/search/list","a":"authz","g":"009001003"}
 {"m":"GET","p":"/dcc/check-item/search/list-ex","a":"authz","g":"009001003"}
 {"m":"GET","p":"/dcc/check-item/search/page","a":"authz","g":"009001003"}
+{"m":"GET","p":"/dcc/check-item/search/values","a":"authz","g":"009001003"}
 {"m":"GET","p":"/dcc/check-item/search/page-ex","a":"authz","g":"009001003"}
 {"m":"GET","p":"/dcc/check-item/search/{id}","a":"authz","g":"009001003"}
 {"m":"POST","p":"/dcc/check-item/silence","a":"authz","g":"009001003"}
