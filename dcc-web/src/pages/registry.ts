@@ -24,7 +24,7 @@ export const PAGE_PERMS: Record<string, string> = {
 
 /** 聚合页与跨服务通知页没有单一 dcc 列表 URN，明确记录实际依赖与补齐条件。 */
 export const PAGE_PERM_EXCEPTIONS: Record<string, string> = {
-  overview: "聚合看板读取 GET:/dcc/check-item/overview、GET:/dcc/check-run/page、GET:/dcc/check-item/list；无独立 overview 页面 URN，新增统计卡片时复核",
+  overview: "检查总览读取 GET:/dcc/check-item/overview、GET:/dcc/check-item/list、GET:/dcc/check-item/scan-config、GET:/dcc/check-run/search/page；按卡片权限显隐，无独立 overview 页面 URN，新增统计卡片时复核",
   notify: "通知目标是 msg-svr 的 /msg/message、/msg/message-target、/msg/message-target-channel、/msg/target-category、/msg/target-category-channel 与 /msg/channel 查询，dcc route.jsonl 不含这些跨服务 URN；复核：msg 菜单/权限清单或网关提供统一页面授权时",
 };
 
