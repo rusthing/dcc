@@ -979,10 +979,10 @@ impl DccCheckItemSvc {
         let deadline = Duration::from_millis(scan.alarm_sync_timeout_ms.max(100));
 
         // 一条任务要的全部数据都在这里，避免把 `&StateModel` 借进 spawn。
-        #[derive(Clone, Copy)]
+        #[derive(Clone)]
         enum AlarmTask {
             Report,
-            Close(AlarmCloseKind, &'static str),
+            Close(AlarmCloseKind, String),
         }
         struct AlarmJob {
             item: ItemModel,
@@ -1017,9 +1017,9 @@ impl DccCheckItemSvc {
                 // 停用检查项 / 停用数据源：巡检到此为止。报警必须显式收尾，
                 // 但不能写成「恢复」——数据可能还是坏的，只是没人再看它了。
                 let reason = if !item.enabled {
-                    "检查项已停用，巡检终止"
+                    format!("{}已停用", item.name)
                 } else {
-                    "数据源已停用，巡检终止"
+                    format!("{}的数据源已停用", item.name)
                 };
                 AlarmTask::Close(AlarmCloseKind::Stopped, reason)
             } else if status.is_alarming() {
@@ -1029,7 +1029,10 @@ impl DccCheckItemSvc {
                 AlarmTask::Report
             } else if has_open_alert {
                 // 数据恢复正常：这是唯一能产生「已恢复」的路径。
-                AlarmTask::Close(AlarmCloseKind::Recovered, "检查结果已恢复正常")
+                AlarmTask::Close(
+                    AlarmCloseKind::Recovered,
+                    format!("{}已恢复正常", item.name),
+                )
             } else {
                 continue;
             };
@@ -1071,7 +1074,7 @@ impl DccCheckItemSvc {
                     let error = job.error.clone();
                     let ds_name = job.ds_name.clone();
                     let active = job.state.clone();
-                    let task = job.task;
+                    let task = job.task.clone();
                     next += 1;
                     tasks.spawn(async move {
                         let (is_report, result) = match task {
@@ -1090,7 +1093,7 @@ impl DccCheckItemSvc {
                             ),
                             AlarmTask::Close(kind, reason) => (
                                 false,
-                                DccAlarmUtils::close(&item.event_code, kind, reason).await,
+                                DccAlarmUtils::close(&item.event_code, kind, &reason).await,
                             ),
                         };
                         (item.code, status, active, is_report, result)
