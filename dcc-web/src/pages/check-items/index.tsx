@@ -43,6 +43,28 @@ import { usePagedQuery } from '@/lib/usePagedQuery';
 import { CheckItemFormModal, toCheckItemInput, type CheckItemFormValues } from './CheckItemForm';
 import { SearchInput } from '@/components/ui/primitives';
 
+import { listImportConfig } from "@/lib/list-import";
+
+/** 列表导入：经 adm 代理走 IEH，逐行调用 `POST /dcc/check-item`。 */
+const importConfig = listImportConfig({
+  prefix: "/dcc/check-item",
+  title: "检查项",
+  columns: [
+    { label: "编码", field: "code", required: true },
+    { label: "名称", field: "name", required: true },
+    { label: "数据源ID", field: "datasourceId", required: true },
+    { label: "分组ID", field: "groupId" },
+    { label: "检查SQL", field: "checkSql", required: true },
+    { label: "判据类型", field: "expectKind", kind: 1, required: true },
+    { label: "判据参数", field: "expectJson" },
+    { label: "样本行数上限", field: "sampleLimit", kind: 1, required: true },
+    { label: "严重程度", field: "severity", kind: 1, required: true },
+    { label: "检查周期（毫秒）", field: "intervalMs", kind: 1, required: true },
+    { label: "单次超时（毫秒）", field: "timeoutMs", kind: 1, required: true },
+    { label: "备注", field: "remark" },
+  ],
+});
+
 const UNGROUPED = '__ungrouped';
 
 const LOAD_ERROR_LABEL: Record<string, string> = {
@@ -824,6 +846,7 @@ export default function CheckItemPage() {
         </div>
 
         <SpecTable<DccCheckItemVo>
+          importConfig={importConfig}
           pageKey="dcc-check-items"
           rowKey="id"
           loading={page.loading}

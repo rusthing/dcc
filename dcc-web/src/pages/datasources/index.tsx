@@ -26,6 +26,22 @@ import {
   type DatasourceFormValues,
 } from './DatasourceForm';
 
+import { listImportConfig } from "@/lib/list-import";
+
+/** 列表导入：经 adm 代理走 IEH，逐行调用 `POST /dcc/datasource`（完整连接串方式）。 */
+const importConfig = listImportConfig({
+  prefix: "/dcc/datasource",
+  title: "数据源",
+  columns: [
+    { label: "名称", field: "name", required: true },
+    { label: "类型", field: "kind", kind: 1, required: true },
+    { label: "完整连接串", field: "url", required: true },
+    { label: "连接池上限", field: "maxConns", kind: 1, required: true },
+    { label: "获取连接超时（毫秒）", field: "acquireTimeoutMs", kind: 1, required: true },
+    { label: "备注", field: "remark" },
+  ],
+});
+
 /** 地址列：SQLite 显示文件路径，其余显示 host:port/database */
 function addressOf(record: DccDatasourceVo): string {
   if (record.kind === 3) return record.databaseName || '未填写文件';
@@ -252,6 +268,7 @@ export default function DatasourcePage() {
       </div>
 
       <SpecTable<DccDatasourceVo>
+        importConfig={importConfig}
         pageKey="dcc-datasources"
         rowKey="id"
         loading={page.loading}
