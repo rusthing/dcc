@@ -640,9 +640,14 @@ fn labels_of(
     row_count: i64,
     error: Option<&str>,
 ) -> HashMap<String, String> {
-    let mut labels = HashMap::with_capacity(16);
+    let mut labels = HashMap::with_capacity(18);
     labels.insert("checkCode".to_string(), item.code.clone());
     labels.insert("checkName".to_string(), item.name.clone());
+    // 旧「设备位停车告警」模板按「设备：${TITLE}，位号：${NAME}」分别展示；
+    // 检查项名称习惯写成「设备名（位号）」，这里拆成设备名 / 位号两个标签。
+    let (device_name, device_tag) = split_device_name(&item.name);
+    labels.insert("deviceName".to_string(), device_name);
+    labels.insert("deviceTag".to_string(), device_tag);
     labels.insert("checkId".to_string(), item.id.to_string());
     labels.insert(
         "datasourceName".to_string(),
@@ -664,6 +669,30 @@ fn labels_of(
     labels.insert("errorMsg".to_string(), truncate(error.unwrap_or(""), 500));
     labels.insert("lastRunMs".to_string(), now_ms().to_string());
     labels
+}
+
+/// # 从检查项名称拆出设备名与位号
+///
+/// 从旧 msg_alert_rule 迁来的 PLC 停车检查项名称形如「一号氯压机（XI_C501_PV）」，
+/// 旧模板按「设备：${TITLE}，位号：${NAME}」分别展示。取第一个全角/半角左括号：
+/// 前缀是设备名，括号内是位号；没有成对括号时整串作为设备名、位号为空。
+fn split_device_name(name: &str) -> (String, String) {
+    let trimmed = name.trim();
+    if let Some((start, open)) = trimmed
+        .char_indices()
+        .find(|(_, c)| *c == '（' || *c == '(')
+    {
+        let close = if open == '（' { '）' } else { ')' };
+        let rest = &trimmed[start + open.len_utf8()..];
+        if let Some(end) = rest.find(close) {
+            let device = trimmed[..start].trim();
+            let tag = rest[..end].trim();
+            if !device.is_empty() && !tag.is_empty() {
+                return (device.to_string(), tag.to_string());
+            }
+        }
+    }
+    (trimmed.to_string(), String::new())
 }
 
 /// 按字符截断，避免把报警载荷撑爆
@@ -1094,5 +1123,45 @@ mod tests {
         vo.debounce_ms = Some(U64(60000));
         let drift = policy_contract_drift(&vo, &spec());
         assert_eq!(drift, vec!["debounceMs"]);
+    }
+
+    #[test]
+    fn split_device_name_handles_both_bracket_styles() {
+        assert_eq!(
+            split_device_name("一号氯压机（XI_C501_PV）"),
+            ("一号氯压机".to_string(), "XI_C501_PV".to_string())
+        );
+        assert_eq!(
+            split_device_name("电解槽J（ YL_101J3_PV）"),
+            ("电解槽J".to_string(), "YL_101J3_PV".to_string())
+        );
+        assert_eq!(
+            split_device_name("电解槽E(YL_101E3_PV)"),
+            ("电解槽E".to_string(), "YL_101E3_PV".to_string())
+        );
+        assert_eq!(
+            split_device_name("数据检查测试A"),
+            ("数据检查测试A".to_string(), String::new())
+        );
+    }
+
+    #[test]
+    fn labels_include_device_name_and_tag() {
+        let item = ItemModel {
+            name: "一号氯压机（XI_C501_PV）".to_string(),
+            ..Default::default()
+        };
+        let labels = labels_of(
+            &item,
+            None,
+            CheckSeverity::General,
+            CheckStatus::Breached,
+            "",
+            None,
+            0,
+            None,
+        );
+        assert_eq!(labels.get("deviceName").map(String::as_str), Some("一号氯压机"));
+        assert_eq!(labels.get("deviceTag").map(String::as_str), Some("XI_C501_PV"));
     }
 }
