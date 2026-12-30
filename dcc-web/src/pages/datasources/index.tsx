@@ -102,6 +102,8 @@ export default function DatasourcePage() {
     {
       title: '状态',
       dataIndex: 'enabled',
+      fixed: 'right',
+      toggle: {},
       width: 100,
       filter: true,
       render: (enabled: boolean, record) => (
