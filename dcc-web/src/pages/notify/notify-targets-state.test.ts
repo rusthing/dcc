@@ -24,6 +24,9 @@ describe("dcc 通知设置页面护栏", () => {
     expect(source).toContain("UNGROUPED_GROUP");
     expect(source).toContain("按分组筛选");
     expect(source).not.toContain("搜索检查项名称 / 编码 / 分组");
+    // 主体始终左右分栏，不能退回 xl 断点（窄屏会塌成上下堆叠）
+    expect(source).toContain("grid-cols-[minmax(240px,300px)_minmax(0,1fr)]");
+    expect(source).not.toContain("xl:grid-cols-[340px_minmax(0,1fr)]");
     // 不再按检查项逐条拉消息/目标
     expect(source).not.toContain("messageByEventCode(");
   });

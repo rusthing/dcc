@@ -868,7 +868,8 @@ export function NotifyTargets() {
         </Hint>
       ) : null}
 
-      <div className="grid items-start gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
+      {/* 始终左右分栏：左窄右宽，左列随容器收缩但不小于 240px；详情自身 min-w-0 + 表格横向滚动 */}
+      <div className="grid items-start gap-4 grid-cols-[minmax(240px,300px)_minmax(0,1fr)]">
         <Panel className="min-w-0 overflow-hidden">
           <PanelHeader
             title="检查项"
