@@ -39,6 +39,7 @@ import {
   PanelHeader,
   PanelState,
   SearchInput,
+  Select,
   StatCard,
   StatCardRow,
   type Tone,
@@ -74,6 +75,35 @@ import {
 } from './notify-model';
 
 type NotifyFilter = 'all' | 'covered' | 'uncovered' | 'issue' | 'disabled';
+
+/** 分组筛选项：空串是全部，'__ungrouped__' 是没有 groupId 的项，其余是分组树节点的 treeCode。 */
+const UNGROUPED_GROUP = '__ungrouped__';
+
+interface GroupOption {
+  value: string;
+  label: string;
+}
+
+function groupOptionsOf(list: DccCheckGroupTreeVo[], depth = 0): GroupOption[] {
+  return list.flatMap((node) => [
+    { value: node.treeCode, label: `${'　'.repeat(depth)}${node.name}` },
+    ...groupOptionsOf(node.children, depth + 1),
+  ]);
+}
+
+/** 选中父组时覆盖整棵子树：递归收集命中节点及其子孙的 id，不依赖 treeCode 前缀。 */
+function groupIdSetOf(list: DccCheckGroupTreeVo[], treeCode: string): Set<string> {
+  const ids = new Set<string>();
+  const walk = (nodes: DccCheckGroupTreeVo[], matched: boolean) => {
+    for (const node of nodes) {
+      const hit = matched || node.treeCode === treeCode;
+      if (hit) ids.add(String(node.id));
+      walk(node.children, hit);
+    }
+  };
+  walk(list, false);
+  return ids;
+}
 
 const FILTERS: Array<{ key: NotifyFilter; label: string }> = [
   { key: 'all', label: '全部' },
@@ -168,6 +198,8 @@ export function NotifyTargets() {
   const [directory, setDirectory] = useState<DirectoryState>(EMPTY_DIRECTORY_STATE);
   const [directoryLoading, setDirectoryLoading] = useState(true);
   const [groupPaths, setGroupPaths] = useState<Map<string, string>>(() => new Map());
+  const [groupTree, setGroupTree] = useState<DccCheckGroupTreeVo[]>([]);
+  const [groupFilter, setGroupFilter] = useState(() => searchParams.get('group') ?? '');
 
   const [filter, setFilter] = useState<NotifyFilter>(() => {
     const value = searchParams.get('filter');
@@ -256,10 +288,16 @@ export function NotifyTargets() {
   const loadGroupPaths = useCallback(async (): Promise<void> => {
     try {
       const tree = await checkGroupApi.tree();
-      if (mountedRef.current) setGroupPaths(groupPathMapOf(tree));
+      if (mountedRef.current) {
+        setGroupTree(tree);
+        setGroupPaths(groupPathMapOf(tree));
+      }
     } catch {
-      // 分组名只是展示辅助：失败时退回「分组 #id」，不干扰通知配置
-      if (mountedRef.current) setGroupPaths(new Map());
+      // 分组名与分组下拉只是筛选辅助：失败时退回「分组 #id」，不干扰通知配置
+      if (mountedRef.current) {
+        setGroupTree([]);
+        setGroupPaths(new Map());
+      }
     }
   }, []);
 
@@ -283,6 +321,12 @@ export function NotifyTargets() {
     setSelectedId((prev) => (prev === id ? prev : id));
   }, [searchParams, items]);
 
+  // 分组筛选同样进深链，前进后退时同步；非法分组值退回全部
+  useEffect(() => {
+    const next = searchParams.get('group') ?? '';
+    setGroupFilter((prev) => (prev === next ? prev : next));
+  }, [searchParams]);
+
   const directoryIndex = useMemo(() => indexOfDirectory(directory), [directory]);
   const stateById = useMemo(() => {
     const map = new Map<string, ItemNotifyState>();
@@ -295,16 +339,32 @@ export function NotifyTargets() {
     [items, snapshot],
   );
 
+  const groupOptions = useMemo(
+    () => groupOptionsOf(groupTree),
+    [groupTree],
+  );
+
+  const selectedGroupIds = useMemo(
+    () => (groupFilter && groupFilter !== UNGROUPED_GROUP ? groupIdSetOf(groupTree, groupFilter) : null),
+    [groupTree, groupFilter],
+  );
+
   const visibleItems = useMemo(() => {
     const keyword = search.trim().toLowerCase();
     return items.filter((item) => {
       const st = stateById.get(String(item.id));
       if (filter !== 'all' && st?.status !== filter) return false;
+      if (groupFilter === UNGROUPED_GROUP) {
+        if (item.groupId) return false;
+      } else if (selectedGroupIds && !selectedGroupIds.has(String(item.groupId ?? ''))) {
+        return false;
+      }
       if (!keyword) return true;
-      const text = `${item.name}\n${item.code}\n${item.eventCode}\n${item.groupId ?? ''}`.toLowerCase();
+      // 分组改为下拉点选，关键字只匹配检查项自身字段，不再拿 groupId 数字凑数
+      const text = `${item.name}\n${item.code}\n${item.eventCode}`.toLowerCase();
       return text.includes(keyword);
     });
-  }, [items, stateById, filter, search]);
+  }, [items, stateById, filter, search, groupFilter, selectedGroupIds]);
 
   const selectedItem = useMemo(
     () => items.find((item) => String(item.id) === selectedId) ?? null,
@@ -324,6 +384,14 @@ export function NotifyTargets() {
     const params = new URLSearchParams(searchParams);
     if (next === 'all') params.delete('filter');
     else params.set('filter', next);
+    setSearchParams(params, { replace: true });
+  };
+
+  const changeGroupFilter = (next: string) => {
+    setGroupFilter(next);
+    const params = new URLSearchParams(searchParams);
+    if (!next) params.delete('group');
+    else params.set('group', next);
     setSearchParams(params, { replace: true });
   };
 
@@ -807,17 +875,31 @@ export function NotifyTargets() {
             subtitle={
               loading && items.length === 0
                 ? '正在加载…'
-                : `${visibleItems.length} 项${filter !== 'all' ? '（已筛选）' : ''}`
+                : `${visibleItems.length} 项${filter !== 'all' || groupFilter ? '（已筛选）' : ''}`
             }
           />
           <div className="border-b border-line px-3 py-2.5">
             <SearchInput
               value={search}
               onChange={setSearch}
-              placeholder="搜索检查项名称 / 编码 / 分组"
+              placeholder="搜索检查项名称 / 编码 / 事件编码"
               ariaLabel="搜索检查项"
               className="w-full"
             />
+            <div className="mt-2">
+              <Select
+                value={groupFilter}
+                onChange={(event) => changeGroupFilter(event.target.value)}
+                aria-label="按分组筛选"
+                className="w-full"
+              >
+                <option value="">全部分组</option>
+                <option value={UNGROUPED_GROUP}>未分组</option>
+                {groupOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </Select>
+            </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {FILTERS.map((entry) => {
                 const count = filterCount(entry.key);

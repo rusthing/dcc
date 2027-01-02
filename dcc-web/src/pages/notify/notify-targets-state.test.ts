@@ -18,6 +18,12 @@ describe("dcc 通知设置页面护栏", () => {
     expect(source).toContain("next.set('item', id)");
     expect(source).toContain("ErrorBlock");
     expect(source).toContain("消息中心配置读取失败");
+    // 分组改为按名称点选的下拉（父组带整棵子树），关键字不再拿 groupId 数字凑数
+    expect(source).toContain("groupOptionsOf(groupTree)");
+    expect(source).toContain("groupIdSetOf(groupTree, groupFilter)");
+    expect(source).toContain("UNGROUPED_GROUP");
+    expect(source).toContain("按分组筛选");
+    expect(source).not.toContain("搜索检查项名称 / 编码 / 分组");
     // 不再按检查项逐条拉消息/目标
     expect(source).not.toContain("messageByEventCode(");
   });
