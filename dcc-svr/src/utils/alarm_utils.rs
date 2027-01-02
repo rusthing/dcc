@@ -848,6 +848,8 @@ async fn register_event_policy_with_rules(
         allow_manual_close: Some(false),
         remark: Some(spec.remark.clone()),
         enabled: Some(true),
+        // 自动注册：来源系统登记的契约策略，页面只允许改其它配置、不能删除
+        external: Some(true),
         _current_user_id: U64(SYS_OPERATOR_USER_ID),
         ..Default::default()
     };
