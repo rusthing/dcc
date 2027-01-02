@@ -7,7 +7,8 @@
  * 四个动作：试跑（不落库）、立即执行、静默、编辑。
  */
 
-import { BellOff, BellRing, Copy, MoreHorizontal, Pencil, PlayCircle, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Bell, BellOff, BellRing, Copy, MoreHorizontal, Pencil, PlayCircle, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { keywordMatcher } from "@/lib/keyword";
 import { Alert, App, Button, Card, DatePicker, Descriptions, Empty, Form, Input, Modal, Select, Space, Switch, Dropdown, Tag, Tooltip, Tree, TreeSelect, Typography, useAuditConfirm } from '@/components/ui/compat';
 import type { LegacyTreeNode as DataNode, TreeSelectProps } from '@/components/ui/compat';
@@ -42,6 +43,8 @@ import type { ColumnFilterValues } from '../../components/crud/column-filter';
 import { usePagedQuery } from '@/lib/usePagedQuery';
 import { CheckItemFormModal, toCheckItemInput, type CheckItemFormValues } from './CheckItemForm';
 import { SearchInput } from '@/components/ui/primitives';
+import { msgApi } from '../../api/msg';
+import { buildNotifySnapshot, statusOfItem, summaryOfItem, type NotifySnapshot } from '../notify/notify-model';
 
 import { listImportConfig } from "@/lib/list-import";
 
@@ -72,6 +75,7 @@ const LOAD_ERROR_LABEL: Record<string, string> = {
   states: '当前状态',
   datasources: '数据源列表',
   scanConfig: '扫描配置',
+  notify: '通知配置',
 };
 
 /** 把分组树拍平成 id -> 名称路径，列表里展示完整路径 */
@@ -139,6 +143,7 @@ function TreeAction({ label, onClick, danger, children }: {
 
 export default function CheckItemPage() {
   const { message } = App.useApp();
+  const navigate = useNavigate();
   const auditConfirm = useAuditConfirm();
   const [silenceForm] = Form.useForm();
   const [keywordInput, setKeywordInput] = useState('');
@@ -195,6 +200,7 @@ export default function CheckItemPage() {
   const [states, setStates] = useState<Record<string, DccCheckStateVo>>({});
   const [datasources, setDatasources] = useState<DccDatasourceVo[]>([]);
   const [scanConfig, setScanConfig] = useState<DccScanConfigVo | null>(null);
+  const [notifySnapshot, setNotifySnapshot] = useState<NotifySnapshot | null>(null);
   const [loadErrors, setLoadErrors] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<DccCheckItemVo | null>(null);
   const [copyFrom, setCopyFrom] = useState<DccCheckItemVo | null>(null);
@@ -271,20 +277,40 @@ export default function CheckItemPage() {
     }
   }, [clearLoadError, markLoadError]);
 
+  const loadNotify = useCallback(async () => {
+    try {
+      const [messages, targets, bindings, categories, categoryChannels, channels] = await Promise.all([
+        msgApi.messages(),
+        msgApi.targets(),
+        msgApi.bindings(),
+        msgApi.categories(),
+        msgApi.categoryChannels(),
+        msgApi.channels(),
+      ]);
+      setNotifySnapshot(buildNotifySnapshot({ messages, targets, bindings, categories, categoryChannels, channels }));
+      clearLoadError('notify');
+    } catch (error) {
+      setNotifySnapshot(null);
+      markLoadError('notify', error);
+    }
+  }, [clearLoadError, markLoadError]);
+
   const loadAll = useCallback(() => {
     page.reload();
     void loadStates();
     void loadGroups();
     void loadDatasources();
     void loadScanConfig();
-  }, [page, loadStates, loadGroups, loadDatasources, loadScanConfig]);
+    void loadNotify();
+  }, [page, loadStates, loadGroups, loadDatasources, loadScanConfig, loadNotify]);
 
   useEffect(() => {
     void loadStates();
     void loadGroups();
     void loadDatasources();
     void loadScanConfig();
-  }, [loadStates, loadGroups, loadDatasources, loadScanConfig]);
+    void loadNotify();
+  }, [loadStates, loadGroups, loadDatasources, loadScanConfig, loadNotify]);
 
   // 选中分组或提交关键字后回到第一页；fetchPage 闭包已拿到最新条件
   useEffect(() => {
@@ -595,6 +621,53 @@ export default function CheckItemPage() {
     }).catch((error) => message.error(error instanceof Error ? error.message : String(error)));
   };
 
+  const goNotify = (recordId: string) => {
+    navigate(`/notify?item=${encodeURIComponent(recordId)}`);
+  };
+
+  const notifyCell = (record: DccCheckItemVo) => {
+    if (!notifySnapshot) {
+      return (
+        <Tooltip title={loadErrors.notify ? `通知配置加载失败：${loadErrors.notify}` : '通知配置尚未加载'}>
+          <Tag>—</Tag>
+        </Tooltip>
+      );
+    }
+    const state = statusOfItem(record, notifySnapshot);
+    if (state.status === 'covered') {
+      return (
+        <Tooltip title="点击进入通知设置">
+          <Tag color="green" onClick={() => goNotify(record.id)}>{state.targets.length} 个接收人</Tag>
+        </Tooltip>
+      );
+    }
+    if (state.status === 'uncovered') {
+      return (
+        <Tooltip title="启用但没有任何接收人，点击配置">
+          <Tag color="red" onClick={() => goNotify(record.id)}>未配置</Tag>
+        </Tooltip>
+      );
+    }
+    if (state.status === 'issue') {
+      return (
+        <Tooltip title={state.reasons.slice(0, 3).join('；') || '点击查看并修复'}>
+          <Tag color="orange" onClick={() => goNotify(record.id)}>配置异常</Tag>
+        </Tooltip>
+      );
+    }
+    return <Tag>—</Tag>;
+  };
+
+  const editingNotifySummary = useMemo(() => {
+    if (!editing || copyFrom || !notifySnapshot) return null;
+    const summary = summaryOfItem(editing, notifySnapshot);
+    return {
+      tone: summary.tone,
+      text: summary.text,
+      href: `${import.meta.env.BASE_URL.replace(/\/+$/, '')}/notify?item=${encodeURIComponent(String(editing.id))}`,
+    };
+  }, [editing, copyFrom, notifySnapshot]);
+
   const moreMenu = (record: DccCheckItemVo) => ({
     items: [
       { key: 'test', label: '试跑（不落库）', icon: <PlayCircle size={14} /> },
@@ -607,6 +680,7 @@ export default function CheckItemPage() {
         ? [{ key: 'cancel-silence', label: '取消静默', icon: <BellRing size={14} /> }]
         : []),
       { key: 'edit', label: '编辑', icon: <Pencil size={14} />, disabled: !scanConfig },
+      { key: 'notify', label: '通知设置', icon: <Bell size={14} /> },
       { key: 'copy', label: '复制新建', icon: <Copy size={14} />, disabled: !scanConfig },
       { type: 'divider' as const },
       { key: 'delete', label: '删除', icon: <Trash2 size={14} />, danger: true },
@@ -616,6 +690,7 @@ export default function CheckItemPage() {
       else if (key === 'silence') openSilence(record);
       else if (key === 'cancel-silence') void cancelSilence(record);
       else if (key === 'edit') openEdit(record);
+      else if (key === 'notify') goNotify(record.id);
       else if (key === 'copy') openCopy(record);
       else if (key === 'delete') confirmRemove(record);
     },
@@ -693,6 +768,12 @@ export default function CheckItemPage() {
           </Space>
         );
       },
+    },
+    {
+      title: '通知',
+      key: 'notify',
+      width: 112,
+      render: (_, record) => notifyCell(record),
     },
     {
       title: '启用',
@@ -888,6 +969,7 @@ export default function CheckItemPage() {
         groupTree={groupTree}
         tickMs={Number(scanConfig?.tickMs ?? 30000) || 30000}
         submitting={submitting}
+        notifySummary={editingNotifySummary}
         onCancel={() => setFormOpen(false)}
         onSubmit={(values) => void submit(values)}
       />

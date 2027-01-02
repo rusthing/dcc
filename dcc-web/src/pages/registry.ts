@@ -25,7 +25,7 @@ export const PAGE_PERMS: Record<string, string> = {
 /** 聚合页与跨服务通知页没有单一 dcc 列表 URN，明确记录实际依赖与补齐条件。 */
 export const PAGE_PERM_EXCEPTIONS: Record<string, string> = {
   overview: "检查总览读取 GET:/dcc/check-item/overview、GET:/dcc/check-item/list、GET:/dcc/check-item/scan-config、GET:/dcc/check-run/search/page；按卡片权限显隐，无独立 overview 页面 URN，新增统计卡片时复核",
-  notify: "通知目标是 msg-svr 的 /msg/message、/msg/message-target、/msg/message-target-channel、/msg/target-category、/msg/target-category-channel 与 /msg/channel 查询，dcc route.jsonl 不含这些跨服务 URN；复核：msg 菜单/权限清单或网关提供统一页面授权时",
+  notify: "通知设置整页读取 msg-svr 的 /msg/message/list、/msg/message-target/list、/msg/message-target-channel/list、/msg/target-category/list、/msg/target-category-channel/list、/msg/channel/list，（分组名称展示另读 dcc 的 GET:/dcc/check-group/tree，失败退回分组 #id）以及 adm 只读目录 /adm/user/list、/adm/role/list、/adm/org/list（+ /adm/role-group/list，失败时降级为按 ID 填写），dcc route.jsonl 不含这些跨服务 URN；不新增 dcc 页面 URN。复核：msg 菜单/权限清单、网关提供统一页面授权，或 adm authz 切 enforce 时为使用本页的角色补 GET:/adm/user/list、GET:/adm/role/list、GET:/adm/org/list。",
 };
 
 /** 后端菜单未及时下发时仍保留直达入口；path 为去掉前导斜杠的路由。 */

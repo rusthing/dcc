@@ -154,6 +154,7 @@ export function CheckItemFormModal({
   groupTree,
   tickMs,
   submitting,
+  notifySummary,
   onCancel,
   onSubmit,
 }: {
@@ -167,6 +168,12 @@ export function CheckItemFormModal({
   /** jobx 全局扫描 tick（毫秒），检查周期必须是它的整数倍 */
   tickMs: number;
   submitting: boolean;
+  /** 已保存检查项的通知覆盖摘要；新增/复制新建时为 null（保存后才有事件码与消息） */
+  notifySummary?: {
+    tone: 'default' | 'danger' | 'warn' | 'muted';
+    text: string;
+    href: string;
+  } | null;
   onCancel: () => void;
   onSubmit: (values: CheckItemFormValues) => void;
 }) {
@@ -1225,6 +1232,44 @@ export function CheckItemFormModal({
                 </Form.Item>
               </Col>
             </Row>
+
+            <div className="mt-3 rounded-lg border border-line bg-sunken/50 px-3 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[12px] font-medium text-ink-soft">通知接收人</div>
+                  {notifySummary ? (
+                    <>
+                      <div
+                        className={
+                          notifySummary.tone === 'danger'
+                            ? 'mt-0.5 text-[12px] text-danger'
+                            : notifySummary.tone === 'warn'
+                              ? 'mt-0.5 text-[12px] text-warn'
+                              : notifySummary.tone === 'muted'
+                                ? 'mt-0.5 text-[12px] text-muted'
+                                : 'mt-0.5 text-[12px] text-ink-soft'
+                        }
+                      >
+                        {notifySummary.text}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-muted">接收目标在「通知设置」页维护；打开会新开窗口，不影响当前表单。</div>
+                    </>
+                  ) : (
+                    <div className="mt-0.5 text-[11.5px] leading-5 text-muted">
+                      保存后到「通知设置」配置接收人；报警时按这条检查项对应的消息目标投递。
+                    </div>
+                  )}
+                </div>
+                {notifySummary ? (
+                  <Button
+                    size="small"
+                    onClick={() => window.open(notifySummary.href, '_blank', 'noopener,noreferrer')}
+                  >
+                    打开通知设置
+                  </Button>
+                ) : null}
+              </div>
+            </div>
           </div>
         </div>
       </Form>
